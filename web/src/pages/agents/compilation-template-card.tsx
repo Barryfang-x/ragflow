@@ -1,7 +1,7 @@
 import { MoreButton } from '@/components/more-button';
 import { RAGFlowAvatar } from '@/components/ragflow-avatar';
+import { TruncatedText } from '@/components/truncated-text';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { ICompilationTemplateGroup } from '@/interfaces/database/compilation-template';
 import { formatDate } from '@/utils/date';
@@ -10,15 +10,12 @@ import { useTranslation } from 'react-i18next';
 
 import { formatKindLabel } from '@/utils/compilation-template-util';
 import { CompilationTemplateDropdown } from './compilation-template-dropdown';
-import { FlowType, FlowTypeConfig } from './constant';
 
 type CompilationTemplateCardProps = {
   data: ICompilationTemplateGroup;
   onClick?: () => void;
   onDelete: (id: string) => void;
 };
-
-const CompilerIcon = FlowTypeConfig[FlowType.Compiler].icon;
 
 export function CompilationTemplateCard({
   data,
@@ -42,22 +39,26 @@ export function CompilationTemplateCard({
 
         <div className="flex-1 min-w-0 flex flex-col gap-1">
           <section className="flex items-center justify-between gap-2">
-            <h3 className="flex-1 min-w-0 text-base font-normal truncate text-text-primary">
+            <TruncatedText
+              as="h3"
+              className="flex-1 min-w-0 truncate text-base font-bold leading-snug"
+              tooltip={data.name}
+            >
               {data.name}
-            </h3>
-
-            <Button variant="ghost" size="sm">
-              <CompilerIcon />
-            </Button>
+            </TruncatedText>
 
             <CompilationTemplateDropdown data={data} onDelete={onDelete}>
               <MoreButton />
             </CompilationTemplateDropdown>
           </section>
 
-          <p className="text-sm text-text-secondary line-clamp-1">
+          <TruncatedText
+            as="p"
+            className="text-sm text-text-secondary line-clamp-1"
+            tooltip={data.description}
+          >
             {data.description}
-          </p>
+          </TruncatedText>
 
           <div className="flex flex-wrap gap-2 mt-2">
             {kinds.map((kind) => (

@@ -65,6 +65,7 @@ export type IManageModalProps = {
   hideModal: () => void;
   tableData?: IMetaDataTableData[];
   isCanAdd: boolean;
+  readOnly?: boolean;
   type: MetadataType;
   otherData?: Record<string, any>;
   isEditField?: boolean;
@@ -72,6 +73,9 @@ export type IManageModalProps = {
   isShowValueSwitch?: boolean;
   isVerticalShowValue?: boolean;
   builtInMetadata?: IBuiltInMetadataItem[];
+  // Skip the dataset metadata config API on save; the result is only handed
+  // to the caller via `success` (e.g. syncing into an agent node form).
+  isLocalSave?: boolean;
   success?: (data: any) => void;
   secondTitle?: ReactNode;
   testId?: string;
@@ -117,7 +121,8 @@ export interface UpdateOperation {
   key: string;
   match: string;
   value: string | string[];
-  valueType?: MetadataValueType;
+  // Sent as-is to the metadata update API, whose body uses snake_case keys.
+  value_type?: MetadataValueType;
 }
 
 export interface MetadataOperations {

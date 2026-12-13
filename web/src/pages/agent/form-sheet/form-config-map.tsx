@@ -1,9 +1,9 @@
+import type { ComponentType } from 'react';
 import { Operator } from '../constant';
 import AgentForm from '../form/agent-form';
 import ArXivForm from '../form/arxiv-form';
 import BeginForm from '../form/begin-form';
 import BingForm from '../form/bing-form';
-import BrowserForm from '../form/browser-use-form';
 import CompilationForm from '../form/compilation-form';
 import CategorizeForm from '../form/categorize-form';
 import CodeForm from '../form/code-form';
@@ -21,18 +21,32 @@ import InvokeForm from '../form/invoke-form';
 import IterationForm from '../form/iteration-form';
 import IterationStartForm from '../form/iteration-start-from';
 import KeenableForm from '../form/keenable-form';
+import SofyaForm from '../form/sofya-form';
+import DatacircleForm from '../form/datacircle-form';
+import Search1APICrawlForm from '../form/search1api-crawl-form';
+import Search1APIForm from '../form/search1api-form';
+import SearchApiForm from '../form/searchapi-form';
+import OctenForm from '../form/octen-form';
+import SpecStreamExtractForm from '../form/specstream-extract-form';
+import SpecStreamForm from '../form/specstream-form';
+import AnySearchExtractForm from '../form/anysearch-extract-form';
+import AnySearchSearchForm from '../form/anysearch-search-form';
+import YouComForm from '../form/youcom-form';
+import PerplexityForm from '../form/perplexity-form';
 import ListOperationsForm from '../form/list-operations-form';
 import LoopForm from '../form/loop-form';
 import MessageForm from '../form/message-form';
 import ParserForm from '../form/parser-form';
 import PubMedForm from '../form/pubmed-form';
+import QueritContentsForm from '../form/querit-contents-form';
 import QueritForm from '../form/querit-form';
 import BGPTForm from '../form/bgpt-form';
 import RetrievalForm from '../form/retrieval-form/next';
-import RewriteQuestionForm from '../form/rewrite-question-form';
+import ScoredSwitchForm from '../form/scored-switch-form';
 import SearXNGForm from '../form/searxng-form';
 import StringTransformForm from '../form/string-transform-form';
 import SwitchForm from '../form/switch-form';
+import TableChunkerForm from '../form/table-chunker-form';
 import TavilyExtractForm from '../form/tavily-extract-form';
 import TavilyForm from '../form/tavily-form';
 import TitleChunkerForm from '../form/title-chunker-form';
@@ -45,8 +59,15 @@ import VariableAssignerForm from '../form/variable-assigner-form';
 import WenCaiForm from '../form/wencai-form';
 import WikipediaForm from '../form/wikipedia-form';
 import YahooFinanceForm from '../form/yahoo-finance-form';
+import type { INextOperatorForm } from '../interface';
 
-export const FormConfigMap = {
+type OperatorFormConfig = {
+  component: ComponentType<INextOperatorForm>;
+};
+
+// Not every operator has a config form (e.g. QAChunker/OneChunker/
+// PageChunker); consumers fall back to empty content.
+export const FormConfigMap: Partial<Record<Operator, OperatorFormConfig>> = {
   [Operator.Begin]: {
     component: BeginForm,
   },
@@ -58,9 +79,6 @@ export const FormConfigMap = {
   },
   [Operator.Message]: {
     component: MessageForm,
-  },
-  [Operator.RewriteQuestion]: {
-    component: RewriteQuestionForm,
   },
   [Operator.Code]: {
     component: CodeForm,
@@ -76,6 +94,42 @@ export const FormConfigMap = {
   },
   [Operator.KeenableSearch]: {
     component: KeenableForm,
+  },
+  [Operator.YouComSearch]: {
+    component: YouComForm,
+  },
+  [Operator.PerplexitySearch]: {
+    component: PerplexityForm,
+  },
+  [Operator.SofyaSearch]: {
+    component: SofyaForm,
+  },
+  [Operator.Search1APISearch]: {
+    component: Search1APIForm,
+  },
+  [Operator.Search1APICrawl]: {
+    component: Search1APICrawlForm,
+  },
+  [Operator.SearchApiSearch]: {
+    component: SearchApiForm,
+  },
+  [Operator.OctenSearch]: {
+    component: OctenForm,
+  },
+  [Operator.SpecStreamSearch]: {
+    component: SpecStreamForm,
+  },
+  [Operator.SpecStreamExtract]: {
+    component: SpecStreamExtractForm,
+  },
+  [Operator.AnySearchSearch]: {
+    component: AnySearchSearchForm,
+  },
+  [Operator.AnySearchExtract]: {
+    component: AnySearchExtractForm,
+  },
+  [Operator.Datacircle]: {
+    component: DatacircleForm,
   },
   [Operator.Wikipedia]: {
     component: WikipediaForm,
@@ -107,6 +161,9 @@ export const FormConfigMap = {
   [Operator.Switch]: {
     component: SwitchForm,
   },
+  [Operator.ScoredSwitch]: {
+    component: ScoredSwitchForm,
+  },
   [Operator.WenCai]: {
     component: WenCaiForm,
   },
@@ -125,9 +182,6 @@ export const FormConfigMap = {
   [Operator.DocGenerator]: {
     component: DocGeneratorForm,
   },
-  [Operator.Browser]: {
-    component: BrowserForm,
-  },
   [Operator.Note]: {
     component: () => <></>,
   },
@@ -145,6 +199,9 @@ export const FormConfigMap = {
   },
   [Operator.TavilySearch]: {
     component: TavilyForm,
+  },
+  [Operator.QueritContents]: {
+    component: QueritContentsForm,
   },
   [Operator.QueritSearch]: {
     component: QueritForm,
@@ -171,11 +228,24 @@ export const FormConfigMap = {
   [Operator.Tokenizer]: {
     component: TokenizerForm,
   },
+  [Operator.GeneralChunker]: {
+    component: (props: INextOperatorForm) => (
+      <TokenChunkerForm {...props} isGeneralChunker />
+    ),
+  },
   [Operator.TokenChunker]: {
     component: TokenChunkerForm,
   },
   [Operator.TitleChunker]: {
     component: TitleChunkerForm,
+  },
+  [Operator.ManualChunker]: {
+    component: (props: INextOperatorForm) => (
+      <TitleChunkerForm {...props} pinMethodGroup />
+    ),
+  },
+  [Operator.TableChunker]: {
+    component: TableChunkerForm,
   },
   [Operator.Extractor]: {
     component: ExtractorForm,

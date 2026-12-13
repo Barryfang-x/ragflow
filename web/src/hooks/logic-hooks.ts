@@ -1,20 +1,37 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { FilterValue } from '@/components/list-filter-bar/interface';
+import { hasActiveFilter } from '@/components/list-filter-bar/utils';
 import message from '@/components/ui/message';
 import { Authorization } from '@/constants/authorization';
 import { MessageType } from '@/constants/chat';
 import { FormInstance } from '@/interfaces/antd-compat';
 import { Pagination } from '@/interfaces/common';
 import { ResponseType } from '@/interfaces/database/base';
-import {
-  IAnswer,
-  IClientConversation,
-  IMessage,
-  Message,
-} from '@/interfaces/database/chat';
+import { IAnswer, IMessage, Message } from '@/interfaces/database/chat';
 import { IKnowledgeFile } from '@/interfaces/database/dataset';
 import { changeLanguageAsync } from '@/locales/config';
 import api from '@/utils/api';
 import { getAuthorization } from '@/utils/authorization-util';
-import { buildMessageUuid } from '@/utils/chat';
+import { buildMessageUuid, mergeAnswerChunk } from '@/utils/chat';
+import {
+  consumeListDeletionMarker,
+  discardListDeletionMarker,
+} from '@/utils/list-deletion-util';
 import axios from 'axios';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { has, isEmpty, omit } from 'lodash';
@@ -29,6 +46,7 @@ import {
 import { useTranslate } from './common-hooks';
 import { useSetPaginationParams } from './route-hook';
 import { useSaveSetting } from './use-user-setting-request';
+import { useVirtualMessages } from './use-virtual-messages';
 
 export function usePrevious<T>(value: T) {
   const ref = useRef<T>();
@@ -82,7 +100,7 @@ export const useGetPaginationWithRouter = () => {
   );
 
   const setCurrentPagination = useCallback(
-    (pagination: { page: number; pageSize?: number }) => {
+    (pagination: { page: number; pageSize?: number; total?: number }) => {
       if (pagination.pageSize !== pageSize) {
         pagination.page = 1; // Reset to first page if pageSize changes
       }
@@ -111,15 +129,53 @@ export const useGetPaginationWithRouter = () => {
 };
 
 // When the current page becomes empty (e.g. after deleting the last card on
-// the last page), navigate back to the previous page automatically.
+// the last page), navigate back to the previous page automatically. When the
+// empty page was caused by a deletion (recorded via markListItemsDeleted) and
+// a search or filter is active, clear them and jump to the first page of the
+// unfiltered list instead — the filtered result set no longer exists, so the
+// previous page of it would be meaningless.
 export const useGoToPreviousPageOnEmpty = (
   listLength: number | undefined,
   loading: boolean = false,
+  options?: {
+    deletionKey?: string;
+    searchString?: string;
+    setSearchString?: (value: string) => void;
+    filterValue?: FilterValue;
+    setFilterValue?: (value: FilterValue) => void;
+  },
 ) => {
   const { pagination, setPagination } = useGetPaginationWithRouter();
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   useEffect(() => {
-    if (!loading && listLength === 0 && pagination.current > 1) {
+    if (loading || listLength !== 0 || pagination.current <= 1) {
+      return;
+    }
+
+    const {
+      deletionKey,
+      searchString,
+      setSearchString,
+      filterValue,
+      setFilterValue,
+    } = optionsRef.current ?? {};
+    const clearedByDeletion =
+      deletionKey &&
+      (Boolean(searchString) || hasActiveFilter(filterValue)) &&
+      consumeListDeletionMarker(deletionKey);
+
+    if (clearedByDeletion) {
+      setSearchString?.('');
+      setFilterValue?.({});
+      setPagination({ page: 1, pageSize: pagination.pageSize });
+    } else {
+      if (deletionKey) {
+        // The empty page was not caused by a deletion (e.g. a search with no
+        // matches); drop any stale marker so it cannot fire later.
+        discardListDeletionMarker(deletionKey);
+      }
       setPagination({
         page: pagination.current - 1,
         pageSize: pagination.pageSize,
@@ -140,19 +196,37 @@ export const useHandleSearchChange = () => {
     [setPagination],
   );
 
-  return { handleInputChange, searchString, pagination, setPagination };
+  return {
+    handleInputChange,
+    searchString,
+    setSearchString,
+    pagination,
+    setPagination,
+  };
 };
 
 export const useGetPagination = (options?: { pageSize?: number }) => {
   const [pagination, setPagination] = useState({
     page: 1,
     pageSize: options?.pageSize ?? 10,
+    total: 0,
   });
   const { t } = useTranslate('common');
 
   const onPageChange: Pagination['onChange'] = useCallback(
-    (pageNumber: number, pageSize: number) => {
-      setPagination({ page: pageNumber, pageSize });
+    (pageNumber: number, pageSize?: number) => {
+      setPagination((pre) => ({
+        ...pre,
+        page: pageNumber,
+        pageSize: pageSize ?? pre.pageSize,
+      }));
+    },
+    [],
+  );
+
+  const changePagination = useCallback(
+    (pagination: { page: number; pageSize?: number; total?: number }) => {
+      setPagination((prev) => ({ ...prev, ...pagination }));
     },
     [],
   );
@@ -160,7 +234,7 @@ export const useGetPagination = (options?: { pageSize?: number }) => {
   const currentPagination: Pagination = useMemo(() => {
     return {
       showQuickJumper: true,
-      total: 0,
+      total: pagination.total ?? 0,
       showSizeChanger: true,
       current: pagination.page,
       pageSize: pagination.pageSize,
@@ -172,6 +246,7 @@ export const useGetPagination = (options?: { pageSize?: number }) => {
 
   return {
     pagination: currentPagination,
+    changePagination,
     setPagination,
   };
 };
@@ -299,28 +374,9 @@ export const useSendMessageWithSse = () => {
                 const d = val?.data;
                 if (typeof d !== 'boolean') {
                   setAnswer((prev) => {
-                    const prevAnswer = prev.answer || '';
-                    const currentAnswer =
-                      d.final && prevAnswer ? '' : d.answer || '';
-
-                    let newAnswer: string;
-                    if (prevAnswer && currentAnswer.startsWith(prevAnswer)) {
-                      newAnswer = currentAnswer;
-                    } else {
-                      newAnswer = prevAnswer + currentAnswer;
-                    }
-
-                    if (d.start_to_think === true) {
-                      newAnswer = newAnswer + '<think>';
-                    }
-
-                    if (d.end_to_think === true) {
-                      newAnswer = newAnswer + '</think>';
-                    }
-
                     return {
                       ...d,
-                      answer: newAnswer,
+                      answer: mergeAnswerChunk(prev.answer || '', d),
                       conversationId: body?.session_id ?? body?.conversation_id,
                       chatBoxId: body.chatBoxId,
                     };
@@ -330,10 +386,9 @@ export const useSendMessageWithSse = () => {
                 // Swallow parse errors silently
               }
             }
-          } catch (error) {
-            if (error instanceof DOMException && error.name === 'AbortError') {
-              break;
-            }
+          } catch {
+            // A failed reader stays errored.
+            break;
           }
         }
         setDoneValue(body, true);
@@ -395,63 +450,6 @@ export const useSpeechWithSse = (url: string = api.chatsTts) => {
 
 //#region chat hooks
 
-export const useScrollToBottom = (
-  messages?: unknown,
-  containerRef?: React.RefObject<HTMLDivElement>,
-) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const [isAtBottom, setIsAtBottom] = useState(true);
-  const isAtBottomRef = useRef(true);
-
-  useEffect(() => {
-    isAtBottomRef.current = isAtBottom;
-  }, [isAtBottom]);
-
-  const checkIfUserAtBottom = useCallback(() => {
-    if (!containerRef?.current) return true;
-    const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
-    return Math.abs(scrollTop + clientHeight - scrollHeight) < 25;
-  }, [containerRef]);
-
-  useEffect(() => {
-    if (!containerRef?.current) return;
-    const container = containerRef.current;
-
-    const handleScroll = () => {
-      setIsAtBottom(checkIfUserAtBottom());
-    };
-
-    container.addEventListener('scroll', handleScroll);
-    handleScroll();
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, [containerRef, checkIfUserAtBottom]);
-
-  // Imperative scroll function
-  const scrollToBottom = useCallback(() => {
-    if (containerRef?.current) {
-      const container = containerRef.current;
-      container.scrollTo({
-        top: container.scrollHeight - container.clientHeight,
-        behavior: 'auto',
-      });
-    }
-  }, [containerRef]);
-
-  useEffect(() => {
-    if (!messages) return;
-    if (!containerRef?.current) return;
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        if (isAtBottomRef.current) {
-          scrollToBottom();
-        }
-      }, 100);
-    });
-  }, [messages, containerRef, scrollToBottom]);
-
-  return { scrollRef: ref, isAtBottom, scrollToBottom };
-};
-
 export const useHandleMessageInputChange = () => {
   const [value, setValue] = useState('');
 
@@ -468,14 +466,15 @@ export const useHandleMessageInputChange = () => {
   };
 };
 
-export const useSelectDerivedMessages = () => {
+export const useSelectDerivedMessages = (resetKey?: string) => {
   const [derivedMessages, setDerivedMessages] = useState<IMessage[]>([]);
 
   const messageContainerRef = useRef<HTMLDivElement>(null);
 
-  const { scrollRef, scrollToBottom } = useScrollToBottom(
+  const { virtualizer, scrollToBottom } = useVirtualMessages(
     derivedMessages,
     messageContainerRef,
+    { resetKey },
   );
 
   const addNewestQuestion = useCallback(
@@ -524,13 +523,19 @@ export const useSelectDerivedMessages = () => {
           role: MessageType.Assistant,
           content: answer.answer,
           reference: answer.reference,
-          id: buildMessageUuid({
-            id: answer.id,
-            role: MessageType.Assistant,
-          }),
           prompt: answer.prompt,
           audio_binary: answer.audio_binary,
           ...omit(answer, 'reference'),
+          // Chatbot/embed SSE frames carry `id: null`; assigned after the
+          // spread so the null cannot clobber a real id. Reusing the
+          // placeholder message's id keeps the virtualizer item key stable
+          // across stream chunks — otherwise every assistant message shares
+          // the `assistant_null` key and the virtualizer's per-key size
+          // cache inflates the other assistant rows with this row's height.
+          id: buildMessageUuid({
+            id: answer.id || pre?.at(-1)?.id,
+            role: MessageType.Assistant,
+          }),
         },
       ];
     });
@@ -538,12 +543,18 @@ export const useSelectDerivedMessages = () => {
 
   // Add the streaming message to the last item in the message list
   const addNewestOneAnswer = useCallback((answer: IAnswer) => {
+    // The backend files a question and its answer under the same message id,
+    // so an answer can only ever update an assistant row. Matching by id
+    // alone would overwrite the persisted question with the answer.
+    const isSameAnswer = (x: IMessage) =>
+      x.role === MessageType.Assistant && x.id === answer.id;
+
     setDerivedMessages((pre) => {
-      const idx = pre.findIndex((x) => x.id === answer.id);
+      const idx = pre.findIndex(isSameAnswer);
 
       if (idx !== -1) {
         return pre.map((x) => {
-          if (x.id === answer.id) {
+          if (isSameAnswer(x)) {
             return { ...x, ...answer, content: answer.answer };
           }
           return x;
@@ -570,6 +581,12 @@ export const useSelectDerivedMessages = () => {
 
   const addPrologue = useCallback((prologue: string) => {
     setDerivedMessages((pre) => {
+      // The prologue is the conversation opener. Once the user has said
+      // something, the first message is real history — never overwrite or
+      // retro-inject the prologue into it.
+      if (pre.some((x) => x.role === MessageType.User)) {
+        return pre;
+      }
       if (pre.length > 0) {
         return [
           {
@@ -649,7 +666,7 @@ export const useSelectDerivedMessages = () => {
   }, [setDerivedMessages]);
 
   return {
-    scrollRef,
+    virtualizer,
     messageContainerRef,
     derivedMessages,
     setDerivedMessages,
@@ -670,43 +687,6 @@ export const useSelectDerivedMessages = () => {
 export interface IRemoveMessageById {
   removeMessageById(messageId: string): void;
 }
-
-export const useRemoveMessagesAfterCurrentMessage = (
-  setCurrentConversation: (
-    callback: (state: IClientConversation) => IClientConversation,
-  ) => void,
-) => {
-  const removeMessagesAfterCurrentMessage = useCallback(
-    (messageId: string) => {
-      setCurrentConversation((pre) => {
-        const index = pre.message?.findIndex((x) => x.id === messageId);
-        if (index !== -1) {
-          let nextMessages = pre.message?.slice(0, index + 2) ?? [];
-          const latestMessage = nextMessages.at(-1);
-          nextMessages = latestMessage
-            ? [
-                ...nextMessages.slice(0, -1),
-                {
-                  ...latestMessage,
-                  content: '',
-                  reference: undefined,
-                  prompt: undefined,
-                },
-              ]
-            : nextMessages;
-          return {
-            ...pre,
-            message: nextMessages,
-          };
-        }
-        return pre;
-      });
-    },
-    [setCurrentConversation],
-  );
-
-  return { removeMessagesAfterCurrentMessage };
-};
 
 export interface IRegenerateMessage {
   regenerateMessage?: (message: Message) => void;
@@ -731,9 +711,6 @@ export const useRegenerateMessage = ({
       if (message.id) {
         removeMessagesAfterCurrentMessage(message.id);
         const index = messages.findIndex((x) => x.id === message.id);
-        // Always pass the truncated history explicitly, even when it is
-        // empty (regenerating the first question), so the backend can
-        // overwrite the session with it via pass_all_history_messages.
         const nextMessages = index !== -1 ? messages.slice(0, index) : [];
         sendMessage({
           // Keep the original id so the question/answer pair id stays
@@ -774,28 +751,6 @@ export const useSelectItem = (defaultId?: string) => {
   }, [defaultId]);
 
   return { selectedId, handleItemClick };
-};
-
-const ChunkTokenNumMap = {
-  naive: 128,
-  knowledge_graph: 8192,
-};
-
-export const useHandleChunkMethodSelectChange = (form: FormInstance) => {
-  // const form = Form.useFormInstance();
-  const handleChange = useCallback(
-    (value: string) => {
-      if (value in ChunkTokenNumMap) {
-        form.setFieldValue(
-          ['parser_config', 'chunk_token_num'],
-          ChunkTokenNumMap[value as keyof typeof ChunkTokenNumMap],
-        );
-      }
-    },
-    [form],
-  );
-
-  return handleChange;
 };
 
 // reset form fields when modal is form, closed

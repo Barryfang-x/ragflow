@@ -1,4 +1,5 @@
 import { useSetModalState } from '@/hooks/common-hooks';
+import { useNavigatePage } from '@/hooks/logic-hooks/navigate-hooks';
 import { useCreateChat } from '@/hooks/use-chat-request';
 import { useFetchDefaultModelDictionary } from '@/hooks/use-llm-request';
 import { useCallback, useMemo } from 'react';
@@ -11,6 +12,7 @@ export const useCreateChatDialog = () => {
     showModal: showCreateChatModal,
   } = useSetModalState();
   const { createChat, loading: createLoading } = useCreateChat();
+  const { navigateToChat } = useNavigatePage();
   const { t } = useTranslation();
   const defaultModelDictionary =
     useFetchDefaultModelDictionary(createChatVisible);
@@ -36,27 +38,27 @@ export const useCreateChatDialog = () => {
           { key: 'knowledge', optional: false },
           { key: 'date', optional: true },
         ],
-        toc_enhance: false,
       },
       llm_id: defaultModelDictionary?.llm_id,
       tenant_llm_id: defaultModelDictionary?.llm_id,
       llm_setting: {},
       similarity_threshold: 0.2,
-      vector_similarity_weight: 0.3,
+      keywords_similarity_weight: 0.7,
       top_n: 8,
-      top_k: 1024,
+      rerank_candidates_count: 64,
     }),
     [t, defaultModelDictionary?.llm_id],
   );
 
   const onCreateChatOk = useCallback(
     async (name: string) => {
-      const ret = await createChat({ ...InitialData, name });
-      if (ret === 0) {
+      const createdChat = await createChat({ ...InitialData, name });
+      if (createdChat) {
         hideCreateChatModal();
+        navigateToChat(createdChat.id)();
       }
     },
-    [InitialData, createChat, hideCreateChatModal],
+    [InitialData, createChat, hideCreateChatModal, navigateToChat],
   );
 
   return {

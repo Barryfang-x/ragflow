@@ -32,3 +32,8 @@ export const useKnowledgeBaseContext = (): KnowledgeBaseContextType => {
   }
   return context;
 };
+
+// oxlint-disable-next-line react-refresh/only-export-components
+export const useResourceTenantId = (): string | undefined => {
+  return useKnowledgeBaseContext().knowledgeBase?.tenant_id;
+};

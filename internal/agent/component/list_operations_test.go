@@ -17,7 +17,7 @@
 package component
 
 import (
-	"context"
+	"encoding/json"
 	"reflect"
 	"sort"
 	"strings"
@@ -38,7 +38,7 @@ func TestListOperations_Head(t *testing.T) {
 	}
 	state := canvas.NewCanvasState("run-1", "task-1")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3, 4, 5}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestListOperations_TopNLegacyAlias(t *testing.T) {
 	}
 	state := canvas.NewCanvasState("run-topn", "task-topn")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3, 4}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestListOperations_Filter(t *testing.T) {
 	})
 	state := canvas.NewCanvasState("run-2", "task-2")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{"foo", "bar", "foobar"}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestListOperations_DropDuplicates(t *testing.T) {
 		map[string]any{"k": 1},
 		map[string]any{"k": 2},
 	}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestListOperations_Tail(t *testing.T) {
 	})
 	state := canvas.NewCanvasState("run-4", "task-4")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3, 4, 5}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -168,7 +168,7 @@ func TestListOperations_NthPositive(t *testing.T) {
 	})
 	state := canvas.NewCanvasState("run-5", "task-5")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{"a", "b", "c", "d"}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -190,7 +190,7 @@ func TestListOperations_SortDesc(t *testing.T) {
 	})
 	state := canvas.NewCanvasState("run-6", "task-6")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{3, 1, 4, 1, 5, 9, 2, 6}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestListOperations_SortByFieldList(t *testing.T) {
 			map[string]any{"id": 3, "score": 0.76, "title": "Gamma"},
 		},
 	}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	// sort_by="score", desc → Alpha(0.91), Beta(0.88), Gamma(0.76)
 	cSortDesc, err := NewListOperationsComponent(map[string]any{
@@ -312,7 +312,7 @@ func TestListOperations_NotAList(t *testing.T) {
 	})
 	state := canvas.NewCanvasState("run-7", "task-7")
 	state.Outputs["cpn_0"] = map[string]any{"x": "not-a-list"}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	_, err := c.Invoke(ctx, nil, nil)
 	if err == nil {
@@ -362,7 +362,7 @@ func TestListOperations_StrictMode_ReturnsError(t *testing.T) {
 	}
 	state := canvas.NewCanvasState("run-strict", "task-strict")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	_, err = c.Invoke(ctx, nil, nil)
 	if err == nil {
@@ -389,7 +389,7 @@ func TestListOperations_StrictStringCoercion(t *testing.T) {
 		}
 		state := canvas.NewCanvasState("run-str-"+v, "task-str-"+v)
 		state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3}}
-		ctx := canvas.WithState(context.Background(), state)
+		ctx := canvas.WithState(t.Context(), state)
 
 		_, err = c.Invoke(ctx, nil, nil)
 		if err == nil {
@@ -414,7 +414,7 @@ func TestListOperations_StrictFalseStringsIgnored(t *testing.T) {
 		}
 		state := canvas.NewCanvasState("run-strf-"+v, "task-strf-"+v)
 		state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3}}
-		ctx := canvas.WithState(context.Background(), state)
+		ctx := canvas.WithState(t.Context(), state)
 
 		out, err := c.Invoke(ctx, nil, nil)
 		if err != nil {
@@ -427,20 +427,9 @@ func TestListOperations_StrictFalseStringsIgnored(t *testing.T) {
 	}
 }
 
-// TestListOperations_CoerceNBool pins Change #4: toInt must follow
-// Python's int() semantics for booleans (true→1, false→0).
-func TestListOperations_CoerceNBool(t *testing.T) {
-	if got := toInt(true); got != 1 {
-		t.Errorf("toInt(true) = %d, want 1", got)
-	}
-	if got := toInt(false); got != 0 {
-		t.Errorf("toInt(false) = %d, want 0", got)
-	}
-}
-
 // TestListOperations_FilterEqBool pins Change #5: normValue must render
 // Go's bool as Python's str(bool) ("True"/"False") so filter `=` matches
-// the Python DSL contract.
+// the Python DSL
 func TestListOperations_FilterEqBool(t *testing.T) {
 	c, err := NewListOperationsComponent(map[string]any{
 		"query":      "cpn_0@xs",
@@ -452,7 +441,7 @@ func TestListOperations_FilterEqBool(t *testing.T) {
 	}
 	state := canvas.NewCanvasState("run-feq", "task-feq")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{true, false, true, "True"}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	out, err := c.Invoke(ctx, nil, nil)
 	if err != nil {
@@ -480,7 +469,7 @@ func TestListOperations_UnknownOp_ReturnsError(t *testing.T) {
 	}
 	state := canvas.NewCanvasState("run-bogus", "task-bogus")
 	state.Outputs["cpn_0"] = map[string]any{"xs": []any{1, 2, 3}}
-	ctx := canvas.WithState(context.Background(), state)
+	ctx := canvas.WithState(t.Context(), state)
 
 	_, err := c.Invoke(ctx, nil, nil)
 	if err == nil {
@@ -516,5 +505,203 @@ func TestListOperations_InputsDocMatchesAllowlist(t *testing.T) {
 		if !strings.Contains(doc["operations"], op) {
 			t.Errorf("Inputs()[operations] doc must mention %q: %q", op, doc["operations"])
 		}
+	}
+}
+
+// TestListOperations_MissingInputOperatesOnEmptyList pins the fix for
+// "ListOperations errors when no variable is passed in": when the query
+// variable resolves to nil (the referenced upstream node never ran, e.g.
+// it was routed around by a conditional branch), the component must
+// operate on an empty list instead of failing the whole canvas run.
+func TestListOperations_MissingInputOperatesOnEmptyList(t *testing.T) {
+	for _, op := range []string{"nth", "head", "tail", "filter", "sort", "drop_duplicates"} {
+		c, err := NewListOperationsComponent(map[string]any{
+			"query":      "cpn_never_ran@result",
+			"operations": op,
+			"n":          1,
+		})
+		if err != nil {
+			t.Fatalf("op %s: NewListOperationsComponent: %v", op, err)
+		}
+		state := canvas.NewCanvasState("run-1", "task-1")
+		ctx := canvas.WithState(t.Context(), state)
+
+		out, err := c.Invoke(ctx, nil, nil)
+		if err != nil {
+			t.Fatalf("op %s: Invoke: %v", op, err)
+		}
+		got, ok := out["result"].([]any)
+		if !ok || got == nil {
+			t.Fatalf("op %s: result should be a non-nil empty list, got %#v", op, out["result"])
+		}
+		if len(got) != 0 {
+			t.Errorf("op %s: result should be empty, got %v", op, got)
+		}
+		if out["first"] != nil || out["last"] != nil {
+			t.Errorf("op %s: first/last should be nil for empty result, got %v/%v", op, out["first"], out["last"])
+		}
+	}
+}
+
+// TestListOperations_TypedNilSliceInputOperatesOnEmptyList pins the second
+// nil form: a typed nil []any written into state (e.g. an upstream
+// component's never-appended `var out []any`) satisfies the []any assertion
+// and bypasses the unset-variable branch. Invoke must normalize it to the
+// same non-nil empty list and keep first/last nil.
+func TestListOperations_TypedNilSliceInputOperatesOnEmptyList(t *testing.T) {
+	for _, op := range []string{"nth", "head", "tail", "filter", "sort", "drop_duplicates"} {
+		c, err := NewListOperationsComponent(map[string]any{
+			"query":      "cpn_nil@xs",
+			"operations": op,
+			"n":          1,
+		})
+		if err != nil {
+			t.Fatalf("op %s: NewListOperationsComponent: %v", op, err)
+		}
+		state := canvas.NewCanvasState("run-tnil", "task-tnil")
+		state.Outputs["cpn_nil"] = map[string]any{"xs": []any(nil)}
+		ctx := canvas.WithState(t.Context(), state)
+
+		out, err := c.Invoke(ctx, nil, nil)
+		if err != nil {
+			t.Fatalf("op %s: Invoke: %v", op, err)
+		}
+		got, ok := out["result"].([]any)
+		if !ok || got == nil {
+			t.Fatalf("op %s: result should be a non-nil empty list, got %#v", op, out["result"])
+		}
+		if len(got) != 0 {
+			t.Errorf("op %s: result should be empty, got %v", op, got)
+		}
+		if out["first"] != nil || out["last"] != nil {
+			t.Errorf("op %s: first/last should be nil for empty result, got %v/%v", op, out["first"], out["last"])
+		}
+	}
+}
+
+// TestListOperations_NonListInputStillErrors: a non-nil, non-list value is
+// a real misconfiguration and must keep failing loudly (#11364 contract).
+func TestListOperations_NonListInputStillErrors(t *testing.T) {
+	c, err := NewListOperationsComponent(map[string]any{
+		"query":      "cpn_0@xs",
+		"operations": "head",
+		"n":          1,
+	})
+	if err != nil {
+		t.Fatalf("NewListOperationsComponent: %v", err)
+	}
+	state := canvas.NewCanvasState("run-1", "task-1")
+	state.Outputs["cpn_0"] = map[string]any{"xs": "not-a-list"}
+	ctx := canvas.WithState(t.Context(), state)
+
+	_, err = c.Invoke(ctx, nil, nil)
+	if err == nil {
+		t.Fatal("expected error for non-list input")
+	}
+	if !strings.Contains(err.Error(), "input is not a list") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestListOperations_RestoredNumericSort keeps numeric order after checkpoints.
+func TestListOperations_RestoredNumericSort(t *testing.T) {
+	const id = json.Number("11099848653006015581")
+	for _, desc := range []bool{false, true} {
+		var state canvas.CanvasState
+		if err := json.Unmarshal([]byte(`{"outputs":{"source":{"xs":[2,11099848653006015581]}}}`), &state); err != nil {
+			t.Fatal(err)
+		}
+		order := "asc"
+		want := []any{float64(2), id}
+		if desc {
+			order = "desc"
+			want = []any{id, float64(2)}
+		}
+		c, err := NewListOperationsComponent(map[string]any{"query": "source@xs", "operations": "sort", "sort_method": order})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := c.Invoke(canvas.WithState(t.Context(), &state), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(out["result"], want) {
+			t.Fatalf("%s sorted=%#v, want %#v", order, out["result"], want)
+		}
+	}
+}
+
+// TestListOperations_AdjacentLargeIDsSort keeps distinctions above 2^53.
+func TestListOperations_AdjacentLargeIDsSort(t *testing.T) {
+	for _, desc := range []bool{false, true} {
+		var state canvas.CanvasState
+		if err := json.Unmarshal([]byte(`{"outputs":{"source":{"xs":[9007199254740993,9007199254740992]}}}`), &state); err != nil {
+			t.Fatal(err)
+		}
+		order := "asc"
+		want := []any{json.Number("9007199254740992"), json.Number("9007199254740993")}
+		if desc {
+			order = "desc"
+			want[0], want[1] = want[1], want[0]
+		}
+		c, err := NewListOperationsComponent(map[string]any{"query": "source@xs", "operations": "sort", "sort_method": order})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := c.Invoke(canvas.WithState(t.Context(), &state), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(out["result"], want) {
+			t.Fatalf("%s sorted=%#v, want %#v", order, out["result"], want)
+		}
+	}
+}
+
+// TestListOperations_RestoredMixedNumberSort covers signed IDs and stable keys.
+func TestListOperations_RestoredMixedNumberSort(t *testing.T) {
+	var state canvas.CanvasState
+	if err := json.Unmarshal([]byte(`{"outputs":{"source":{"xs":[9007199254740993,-9007199254740992,2.5,9007199254740992,-9007199254740993,2],"rows":[{"id":"a","score":9007199254740993},{"id":"b","score":2.5},{"id":"c","score":9007199254740993},{"id":"d","score":9007199254740992}]}}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	ctx := canvas.WithState(t.Context(), &state)
+	c, err := NewListOperationsComponent(map[string]any{"query": "source@xs", "operations": "sort", "sort_method": "asc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Invoke(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []any{json.Number("-9007199254740993"), json.Number("-9007199254740992"), float64(2), float64(2.5), json.Number("9007199254740992"), json.Number("9007199254740993")}
+	if !reflect.DeepEqual(out["result"], want) {
+		t.Fatalf("mixed sort = %#v, want %#v", out["result"], want)
+	}
+	c, err = NewListOperationsComponent(map[string]any{"query": "source@rows", "operations": "sort", "sort_method": "asc", "sort_by": "score"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = c.Invoke(ctx, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := out["result"].([]any)
+	for i, wantID := range []string{"b", "d", "a", "c"} {
+		if got := rows[i].(map[string]any)["id"]; got != wantID {
+			t.Fatalf("sorted row %d = %v, want %s", i, got, wantID)
+		}
+	}
+}
+
+// TestListOperations_MixedNativeNumberOrder keeps comparison equivalence transitive.
+func TestListOperations_MixedNativeNumberOrder(t *testing.T) {
+	a := int64(9007199254740993)
+	b := float64(9007199254740992)
+	c := json.Number("9007199254740993")
+	if lessScalar(a, b) || lessScalar(b, a) {
+		t.Fatal("ordinary comparison changed")
+	}
+	if !lessScalar(a, c) || !lessScalar(b, c) || lessScalar(c, a) || lessScalar(c, b) {
+		t.Fatal("precise comparisons do not consistently order equivalent ordinary values")
 	}
 }

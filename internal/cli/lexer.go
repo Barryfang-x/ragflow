@@ -225,6 +225,12 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenServer, Value: ident}
 	case "API":
 		return Token{Type: TokenAPI, Value: ident}
+	case "APIS":
+		return Token{Type: TokenAPIS, Value: ident}
+	case "CLIENT":
+		return Token{Type: TokenClient, Value: ident}
+	case "CLIENTS":
+		return Token{Type: TokenClients, Value: ident}
 	case "ADD":
 		return Token{Type: TokenAdd, Value: ident}
 	case "LIVE":
@@ -367,8 +373,18 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenGet, Value: ident}
 	case "SEARCH":
 		return Token{Type: TokenSearch, Value: ident}
+	case "FIND":
+		return Token{Type: TokenFind, Value: ident}
+	case "WS":
+		return Token{Type: TokenWS, Value: ident}
+	case "NEW":
+		return Token{Type: TokenNew, Value: ident}
 	case "AGENT":
 		return Token{Type: TokenAgent, Value: ident}
+	case "CORES":
+		return Token{Type: TokenCores, Value: ident}
+	case "CONCURRENCY":
+		return Token{Type: TokenConcurrency, Value: ident}
 	case "MEMORY":
 		return Token{Type: TokenMemory, Value: ident}
 	case "MEMORIES":
@@ -377,6 +393,8 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenRetrieve, Value: ident}
 	case "CURRENT":
 		return Token{Type: TokenCurrent, Value: ident}
+	case "SOFT":
+		return Token{Type: TokenSoft, Value: ident}
 	case "FINGERPRINT":
 		return Token{Type: TokenFingerprint, Value: ident}
 	case "LICENSE":
@@ -409,6 +427,8 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenAsync, Value: ident}
 	case "SYNC":
 		return Token{Type: TokenSync, Value: ident}
+	case "SYNC_LOGS":
+		return Token{Type: TokenSyncLogs, Value: ident}
 	case "BENCHMARK":
 		return Token{Type: TokenBenchmark, Value: ident}
 	case "PING":
@@ -443,8 +463,6 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenDisable, Value: ident}
 	case "ENABLE":
 		return Token{Type: TokenEnable, Value: ident}
-	case "INSERT":
-		return Token{Type: TokenInsert, Value: ident}
 	case "FILE":
 		return Token{Type: TokenFile, Value: ident}
 	case "USE":
@@ -477,8 +495,6 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenDocument, Value: ident}
 	case "DOCUMENTS":
 		return Token{Type: TokenDocuments, Value: ident}
-	case "TAGS":
-		return Token{Type: TokenTag, Value: ident}
 	case "REGION":
 		return Token{Type: TokenRegion, Value: ident}
 	case "URL":
@@ -495,6 +511,10 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenIngestor, Value: ident}
 	case "INGESTORS":
 		return Token{Type: TokenIngestors, Value: ident}
+	case "SYNCER":
+		return Token{Type: TokenSyncer, Value: ident}
+	case "SYNCERS":
+		return Token{Type: TokenSyncers, Value: ident}
 	case "INGESTION":
 		return Token{Type: TokenIngestion, Value: ident}
 	case "CACHE":
@@ -535,6 +555,8 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenWindow, Value: ident}
 	case "ACTIVITY":
 		return Token{Type: TokenActivity, Value: ident}
+	case "HARDWARE":
+		return Token{Type: TokenHardware, Value: ident}
 	case "PURGE":
 		return Token{Type: TokenPurge, Value: ident}
 	case "PREVIEW":
@@ -563,6 +585,20 @@ func (l *Lexer) lookupIdent(ident string) Token {
 		return Token{Type: TokenFatal, Value: ident}
 	case "PANIC":
 		return Token{Type: TokenPanic, Value: ident}
+	case "RESYNC":
+		return Token{Type: TokenResync, Value: ident}
+	case "GROUP":
+		return Token{Type: TokenGroup, Value: ident}
+	case "GROUPS":
+		return Token{Type: TokenGroups, Value: ident}
+	case "FEATURES":
+		return Token{Type: TokenFeatures, Value: ident}
+	case "DEPLOY":
+		return Token{Type: TokenDeploy, Value: ident}
+	case "BY":
+		return Token{Type: TokenBy, Value: ident}
+	case "DATE":
+		return Token{Type: TokenDate, Value: ident}
 	case "PARAM":
 		return Token{Type: TokenParam, Value: ident}
 	case "PLAY":

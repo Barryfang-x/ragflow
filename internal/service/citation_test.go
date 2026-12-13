@@ -20,9 +20,162 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"ragflow/internal/agentic_rag"
+	"ragflow/internal/engine"
+	enginetypes "ragflow/internal/engine/types"
 )
+
+type fakeCitationEngine struct {
+	engine.DocEngine
+	requests []*enginetypes.SearchRequest
+	chunks   []map[string]interface{}
+}
+
+func (e *fakeCitationEngine) Search(_ context.Context, req *enginetypes.SearchRequest) (*enginetypes.SearchResult, error) {
+	e.requests = append(e.requests, req)
+	docIDs, _ := req.Filter["doc_id"].([]string)
+	result := &enginetypes.SearchResult{}
+	for _, chunk := range e.chunks {
+		docID, _ := chunk["doc_id"].(string)
+		if docIDs == nil || slices.Contains(docIDs, docID) {
+			result.Chunks = append(result.Chunks, chunk)
+		}
+	}
+	return result, nil
+}
+
+func useCitationTestEngine(t *testing.T, de *fakeCitationEngine) {
+	t.Helper()
+	previous := citationDocEngine
+	citationDocEngine = func() engine.DocEngine { return de }
+	t.Cleanup(func() { citationDocEngine = previous })
+}
+
+func TestFetchChunksByIDsAppliesDocumentScope(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		bindScope  bool
+		docIDs     []string
+		wantSearch bool
+	}{
+		{name: "unbound", wantSearch: true},
+		{name: "nil scope", bindScope: true, wantSearch: true},
+		{name: "empty scope", bindScope: true, docIDs: []string{}},
+		{name: "matching document", bindScope: true, docIDs: []string{"allowed-doc"}, wantSearch: true},
+		{name: "manual no match", bindScope: true, docIDs: []string{NoMatchDocIDSentinel}, wantSearch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			de := &fakeCitationEngine{}
+			useCitationTestEngine(t, de)
+			ctx := agentic_rag.WithDatasetTenants(t.Context(), map[string]string{"kb1": "tenant-1"})
+			if tc.bindScope {
+				ctx = agentic_rag.WithDocumentScope(ctx, tc.docIDs)
+			}
+			datasetIDs, chunkIDs := []string{"kb1"}, []string{"c-pdf", "c-txt"}
+			got := fetchChunksByIDs(ctx, datasetIDs, chunkIDs)
+			if !tc.wantSearch {
+				if got != nil || len(de.requests) != 0 {
+					t.Fatalf("empty scope returned %v and made %d searches", got, len(de.requests))
+				}
+				return
+			}
+			if len(de.requests) != 1 {
+				t.Fatalf("made %d searches, want 1", len(de.requests))
+			}
+			req := de.requests[0]
+			wantFilter := map[string]interface{}{"id": chunkIDs}
+			if tc.docIDs != nil {
+				wantFilter["doc_id"] = tc.docIDs
+			}
+			if !slices.Equal(req.KbIDs, datasetIDs) || !reflect.DeepEqual(req.Filter, wantFilter) {
+				t.Fatalf("search datasets and filter = %v, %v, want %v, %v", req.KbIDs, req.Filter, datasetIDs, wantFilter)
+			}
+		})
+	}
+}
+
+func TestBuildCodexReferenceAppliesDocumentScope(t *testing.T) {
+	useCitationTestEngine(t, &fakeCitationEngine{chunks: []map[string]interface{}{
+		{"id": "c-pdf", "doc_id": "allowed-doc", "docnm_kwd": "allowed.pdf"},
+		{"id": "c-txt", "doc_id": "excluded-doc", "docnm_kwd": "excluded.txt"},
+	}})
+	ctx := agentic_rag.WithDatasetTenants(t.Context(), map[string]string{"kb1": "tenant-1"})
+	ctx = agentic_rag.WithDocumentScope(ctx, []string{"allowed-doc"})
+	answer := "PDF evidence. (doc: allowed.pdf, doc_id: allowed-doc, chunk_id: c-pdf, snippet: \"PDF evidence\")\n" +
+		"TXT evidence. (doc: excluded.txt, doc_id: excluded-doc, chunk_id: c-txt, snippet: \"TXT evidence\")"
+
+	ref, marked := (&ChatPipelineService{}).buildCodexReference(ctx, "tenant-1", []string{"kb1"}, answer)
+	chunks, ok := ref["chunks"].([]map[string]interface{})
+	if !ok || len(chunks) != 1 || chunks[0]["id"] != "c-pdf" || chunks[0]["document_name"] != "allowed.pdf" {
+		t.Fatalf("citation chunks = %v, want only the allowed PDF chunk", ref["chunks"])
+	}
+	wantAggs := []interface{}{map[string]interface{}{"doc_id": "allowed-doc", "doc_name": "allowed.pdf", "count": 1}}
+	if !reflect.DeepEqual(ref["doc_aggs"], wantAggs) {
+		t.Fatalf("citation documents = %v, want %v", ref["doc_aggs"], wantAggs)
+	}
+	if !strings.HasPrefix(marked, "PDF evidence. [ID:0]\n") || strings.Count(marked, "[ID:") != 1 {
+		t.Fatalf("citation markers do not match the PDF reference at index 0: %q", marked)
+	}
+}
+
+func TestBuildAgenticReferenceAppliesDocumentScope(t *testing.T) {
+	de := &fakeCitationEngine{chunks: []map[string]interface{}{
+		{"id": "c-pdf", "doc_id": "allowed-doc", "docnm_kwd": "allowed.pdf"},
+	}}
+	useCitationTestEngine(t, de)
+	ctx := agentic_rag.WithDatasetTenants(t.Context(), map[string]string{"kb1": "tenant-1"})
+	docIDs := []string{"allowed-doc"}
+	answer := `PDF evidence. (doc: allowed.pdf, doc_id: allowed-doc, chunk_id: c-pdf, snippet: "PDF evidence")`
+	ref, marked := (&ChatPipelineService{}).buildAgenticReference(ctx, []string{"kb1"}, docIDs, answer, agentic_rag.NewEvidenceRegistry())
+	if len(de.requests) != 1 || !reflect.DeepEqual(de.requests[0].Filter["doc_id"], docIDs) {
+		t.Fatalf("citation lookup did not apply document scope %v: %v", docIDs, de.requests)
+	}
+	chunks, ok := ref["chunks"].([]map[string]interface{})
+	if !ok || len(chunks) != 1 || chunks[0]["id"] != "c-pdf" || marked != "PDF evidence. [ID:0]" {
+		t.Fatalf("expected the allowed chunk at citation index 0, got reference %v and answer %q", ref, marked)
+	}
+}
+
+func TestBuildAgenticReferenceRetainsWebChunkCitations(t *testing.T) {
+	for _, answer := range []string{
+		"Public facts. [ID:1]",
+		"Public facts. [Public source](https://example.com/source)",
+	} {
+		t.Run(answer, func(t *testing.T) {
+			registry := agentic_rag.NewEvidenceRegistry()
+			registry.Stamp("uncited-corpus-chunk")
+			web := agentic_rag.WebResult{Title: "Public source", URL: "https://example.com/source", Content: "Public facts."}
+			registry.StampWebResult(web)
+			registry.StampWebResult(agentic_rag.WebResult{URL: "https://example.com/uncited", Content: "Other facts."})
+			s := &ChatPipelineService{}
+			reference, marked := s.buildAgenticReference(t.Context(), []string{"kb"}, nil, answer, registry)
+			if !strings.Contains(marked, "[ID:0]") || strings.Contains(marked, "[ID:1]") {
+				t.Errorf("citation was not compacted to its reference position: %q", marked)
+			}
+			chunks, ok := reference["chunks"].([]map[string]interface{})
+			if !ok || len(chunks) != 1 {
+				t.Fatalf("expected only the cited web chunk: %v", reference)
+			}
+			chunk := chunks[0]
+			if chunk["id"] != registry.IDs()[1] || chunk["document_id"] != web.URL || chunk["document_name"] != web.Title || chunk["content"] != web.Content || chunk["url"] != web.URL {
+				t.Errorf("web reference lost its source metadata: %v", chunk)
+			}
+			aggs, ok := reference["doc_aggs"].([]interface{})
+			if !ok || len(aggs) != 1 {
+				t.Fatalf("expected one web source card: %v", reference["doc_aggs"])
+			}
+			agg, ok := aggs[0].(map[string]interface{})
+			if !ok || agg["url"] != web.URL || agg["doc_name"] != web.Title || agg["count"] != 1 {
+				t.Errorf("web source card lost its URL or snippet count: %v", agg)
+			}
+		})
+	}
+}
 
 func TestSentenceSplit_PlainText(t *testing.T) {
 	result := sentenceSplit("Hello world. This is a test.")
@@ -212,11 +365,13 @@ func TestInsertCitationsWithVectors_Happy(t *testing.T) {
 	if len(cited) == 0 {
 		t.Fatal("expected citations")
 	}
-	if !strings.Contains(answer, "[ID:abc123]") {
-		t.Errorf("answer should contain [ID:abc123]: %q", answer)
+	// Markers carry the chunk's position in `chunks` (the list the caller returns
+	// as the reference), not its chunk id.
+	if !strings.Contains(answer, "[ID:0]") {
+		t.Errorf("answer should contain [ID:0]: %q", answer)
 	}
-	if !strings.Contains(answer, "[ID:def456]") {
-		t.Errorf("answer should contain [ID:def456]: %q", answer)
+	if !strings.Contains(answer, "[ID:1]") {
+		t.Errorf("answer should contain [ID:1]: %q", answer)
 	}
 }
 
@@ -231,7 +386,7 @@ func TestApplyCitations(t *testing.T) {
 	chunks := []SourcedChunk{{ID: "c1"}}
 	cites := map[int][]int{0: {0}}
 	answer, cited := applyCitations("Hello world.", []string{"Hello world."}, []int{0}, cites, chunks)
-	if answer != "Hello world. [ID:c1]" {
+	if answer != "Hello world. [ID:0]" {
 		t.Errorf("got %q", answer)
 	}
 	if len(cited) != 1 || cited[0] != 0 {
@@ -261,8 +416,8 @@ func TestInsertCitations_Happy(t *testing.T) {
 	if len(cited) == 0 {
 		t.Fatalf("expected citations, got none. answer=%q", answer)
 	}
-	if !strings.Contains(answer, "[ID:abc123]") || !strings.Contains(answer, "[ID:def456]") {
-		t.Errorf("missing [ID:*] markers: %q", answer)
+	if !strings.Contains(answer, "[ID:0]") || !strings.Contains(answer, "[ID:1]") {
+		t.Errorf("missing positional [ID:*] markers: %q", answer)
 	}
 }
 
@@ -311,5 +466,65 @@ func TestMaxRow(t *testing.T) {
 	}
 	if maxRow(nil) != 0 {
 		t.Error("max of nil should be 0")
+	}
+}
+
+// TestRepairBadCitationFormats covers the malformed-citation shapes
+// RepairBadCitationFormats rewrites to "[ID:N]", including the
+// markdown-asterisk-wrapped parenthetical form (**ID:5**) that mirrors Python
+// agentic_rag.py:885's re.sub(r"\(\**(ID:\d+)\**\)", r"[\1]", ...).
+func TestRepairBadCitationFormats(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"(**ID:5**)", "[ID:5]"}, // Python deep-research asterisk form
+		{"(*ID: 5*)", "[ID:5]"},  // single star, spaced
+		{"(ID:12)", "[ID:12]"},   // plain parenthetical (existing pattern)
+		{"[ID: 12]", "[ID:12]"},  // already canonical-ish but spaced
+		{"[ref=14] [ref: 15] [ref 16] [ref17]", "[ID:14] [ID:15] [ID:16] [ID:17]"},
+		{"ref=18 ref:19 ref20", "[ID:18] [ID:19] [ID:20]"},
+		{"[reference 31] prefer=32", "[reference 31] prefer=32"},
+		{"https://example.com/?ref=12", "https://example.com/?ref=12"},
+		{"Built in 1865 (**ID:1**).", "Built in 1865 [ID:1]."},
+		{"plain text no cites", "plain text no cites"},
+	}
+	for _, c := range cases {
+		if got := RepairBadCitationFormats(c.in); got != c.want {
+			t.Errorf("RepairBadCitationFormats(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestCitationStreamFilterPreservesURLRefQuery(t *testing.T) {
+	var filter citationStreamFilter
+	got := filter.write("See https://example.com/?ref=") + filter.write("12 now.") + filter.flush()
+	if got != "See https://example.com/?ref=12 now." {
+		t.Fatalf("URL query parameter changed by citation filtering: %q", got)
+	}
+}
+
+// -----------------------------------------------------------------------
+
+func TestCitationStreamFilter(t *testing.T) {
+	var filter citationStreamFilter
+	want := "Answer\n## Heading\n[2024][guide](https://example.com) end"
+	got := ""
+	for _, delta := range []string{"Answer[", "ID:0][ID:1-", "3][ID:Slot 0](ID: 2)#", "#0", "$", "$\n#", "# Heading\n[2024][guide](https://example.com) end"} {
+		got += filter.write(delta)
+		if !strings.HasPrefix(want, got) {
+			t.Fatalf("stream leaked citation text: %q", got)
+		}
+	}
+	got += filter.flush()
+	if got != want {
+		t.Fatalf("filtered answer=%q, want %q", got, want)
+	}
+}
+
+func TestCitationStreamFilterHoldsRefMarkersAcrossDeltas(t *testing.T) {
+	var filter citationStreamFilter
+	if got := filter.write("Answer [ref="); got != "Answer " {
+		t.Fatalf("partial ref marker leaked into stream: %q", got)
+	}
+	if got := filter.write("14] continues."); got != " continues." {
+		t.Fatalf("completed ref marker leaked into stream: %q", got)
 	}
 }

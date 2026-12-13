@@ -31,7 +31,7 @@ func TestRetrievalTool_StubReturnsServiceMissing(t *testing.T) {
 	SetRetrievalService(nil)
 	tool := NewRetrievalTool()
 	ctx := t.Context()
-	_, err := tool.InvokableRun(ctx, `{"query":"hi"}`)
+	_, err := tool.InvokableRun(ctx, `{"query":"hi","dataset_ids":["kb-1"]}`)
 	if !errors.Is(err, ErrRetrievalServiceMissing) {
 		t.Errorf("err=%v, want ErrRetrievalServiceMissing", err)
 	}
@@ -46,7 +46,7 @@ func TestRetrievalTool_SimpleServiceReturnsChunks(t *testing.T) {
 
 	tool := NewRetrievalTool()
 	ctx := t.Context()
-	out, err := tool.InvokableRun(ctx, `{"query":"hello world","top_n":2}`)
+	out, err := tool.InvokableRun(ctx, `{"query":"hello world","dataset_ids":["kb-1"],"top_n":2}`)
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
@@ -64,8 +64,12 @@ func TestRetrievalTool_SimpleServiceReturnsChunks(t *testing.T) {
 // TestSimpleRetrievalService_EmptyQuery: empty query → no chunks,
 // no error.
 func TestSimpleRetrievalService_EmptyQuery(t *testing.T) {
+	prev := GetRetrievalService()
+	t.Cleanup(func() { SetRetrievalService(prev) })
+	SetSimpleRetrievalService()
+
 	ctx := t.Context()
-	chunks, err := simpleRetrievalService{}.Search(ctx, nil, RetrievalRequest{Query: ""})
+	chunks, err := GetRetrievalService().Search(ctx, nil, RetrievalRequest{Query: ""})
 	if err != nil {
 		t.Errorf("err: %v", err)
 	}
@@ -77,8 +81,12 @@ func TestSimpleRetrievalService_EmptyQuery(t *testing.T) {
 // TestSimpleRetrievalService_RespectsTopN: top_n=1 → exactly 1
 // chunk.
 func TestSimpleRetrievalService_RespectsTopN(t *testing.T) {
+	prev := GetRetrievalService()
+	t.Cleanup(func() { SetRetrievalService(prev) })
+	SetSimpleRetrievalService()
+
 	ctx := t.Context()
-	chunks, err := simpleRetrievalService{}.Search(ctx, nil, RetrievalRequest{
+	chunks, err := GetRetrievalService().Search(ctx, nil, RetrievalRequest{
 		Query: "x",
 		TopN:  1,
 	})

@@ -1,14 +1,34 @@
+//
+//  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+//
+
 package common
 
 import (
 	"context"
 	"fmt"
 	"sync"
+
+	"gorm.io/gorm"
+
+	"ragflow/internal/ingestion/component/progress"
 )
 
 // DefaultLLMContextLength is the fallback chat-model context window (tokens)
 // used for per-cluster text truncation when the model's real max length is
-// unknown (e.g. in tests). Mirrors Python's default llm_model.max_length.
+// unknown (e.g. in tests). Mirrors default llm_model.max_length
 const DefaultLLMContextLength = 8192
 
 // ChatRequest is the minimal surface a variant needs to dispatch one LLM call.
@@ -17,15 +37,75 @@ type ChatRequest struct {
 	SystemPrompt string
 	UserPrompt   string
 	JSONMode     bool
-	// Temperature is optional; nil leaves the driver default. Python's
-	// knowledge compilation pins extraction at 0.1 and merge judging at 0.0,
-	// so variants set it per call site.
-	Temperature *float64
-	// MaxTokens caps the generated summary length (mirrors Python's
-	// {"max_tokens": max(self._max_token, 512)} config, issue #10235).
-	MaxTokens *int
-	APIKey    string
-	BaseURL   string
+	// These fields are per-call defaults. Run-level ChatSettings override them
+	// when the caller explicitly enables a setting in the compiler node.
+	Temperature      *float64
+	TopP             *float64
+	PresencePenalty  *float64
+	FrequencyPenalty *float64
+	MaxTokens        *int
+	// Thinking explicitly controls reasoning when non-nil. DisableThinking is a
+	// call-site default retained for compiler steps that must avoid reasoning;
+	// an explicit Thinking setting takes precedence.
+	Thinking        *bool
+	DisableThinking bool
+	APIKey          string
+	BaseURL         string
+	// DisableRetry tells the production ChatInvoker that the caller owns
+	// transient-error retries (GenJSON is such a caller). It is internal
+	// plumbing and is not part of the user-facing model request.
+	DisableRetry bool
+}
+
+// ChatSettings are caller-provided LLM overrides for every request in one
+// knowledge-compilation run. Nil values leave each call site's defaults intact;
+// ThinkingSet distinguishes an explicit "default" choice from no setting.
+type ChatSettings struct {
+	Temperature      *float64
+	TopP             *float64
+	PresencePenalty  *float64
+	FrequencyPenalty *float64
+	MaxTokens        *int
+	Thinking         *bool
+	ThinkingSet      bool
+}
+
+type chatSettingsInvoker struct {
+	next     ChatInvoker
+	settings ChatSettings
+}
+
+// WithChatSettings applies explicit run-level settings over each compiler
+// call's defaults while preserving fields the caller did not configure.
+func WithChatSettings(next ChatInvoker, settings ChatSettings) ChatInvoker {
+	settingsEmpty := settings.Temperature == nil && settings.TopP == nil && settings.PresencePenalty == nil && settings.FrequencyPenalty == nil && settings.MaxTokens == nil && !settings.ThinkingSet
+	if next == nil || settingsEmpty {
+		return next
+	}
+	return chatSettingsInvoker{next: next, settings: settings}
+}
+
+func (c chatSettingsInvoker) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	if c.settings.Temperature != nil {
+		req.Temperature = c.settings.Temperature
+	}
+	if c.settings.TopP != nil {
+		req.TopP = c.settings.TopP
+	}
+	if c.settings.PresencePenalty != nil {
+		req.PresencePenalty = c.settings.PresencePenalty
+	}
+	if c.settings.FrequencyPenalty != nil {
+		req.FrequencyPenalty = c.settings.FrequencyPenalty
+	}
+	if c.settings.MaxTokens != nil {
+		req.MaxTokens = c.settings.MaxTokens
+	}
+	if c.settings.ThinkingSet {
+		req.Thinking = c.settings.Thinking
+		req.DisableThinking = false
+	}
+	return c.next.Chat(ctx, req)
 }
 
 // ChatResponse holds the LLM's text answer.
@@ -65,26 +145,79 @@ type HistoricalKNN interface {
 
 // WikiPageCandidate is one existing wiki page returned from the backing store.
 type WikiPageCandidate struct {
-	ID             string
-	Slug           string
-	Title          string
-	PageType       string
-	Topic          string
-	Summary        string
-	ContentMD      string
-	ContentMDRaw   string
-	EntityNames    []string
+	ID          string
+	Slug        string
+	Title       string
+	PageType    string
+	Topic       string
+	PlanGroup   string
+	Summary     string
+	EntityNames []string
+	// RoutedEntityNames is populated only when the topic route LLM explicitly
+	// returns a new membership set. An empty value means preserve the existing
+	// membership for backward-compatible direct-match routing.
+	RoutedEntityNames []string
+	// RoutedTopic is the topic selected by the topic route LLM. Empty means
+	// preserve the existing topic value.
+	RoutedTopic    string
 	RelatedKBPages []string
 	Outlinks       []string
+	SourceChunkIDs []string
 	Score          float64
 }
 
 // WikiPageStore is the read-only storage seam the wiki variant uses to
-// reconcile against existing artifact_page rows and to load the current page
-// body for UPDATE merges.
+// reconcile planned pages against existing dataset-level pages.
 type WikiPageStore interface {
 	FindSimilarPages(ctx context.Context, tenantID, datasetID string, queryVec []float32, k int) ([]WikiPageCandidate, error)
 	GetPageBySlug(ctx context.Context, tenantID, datasetID, slug string) (*WikiPageCandidate, error)
+}
+
+// WikiPageCooccurrenceStore is an optional recall signal for topic routing.
+// It returns pages whose source evidence contains one of the supplied chunks.
+type WikiPageCooccurrenceStore interface {
+	FindPagesBySourceChunks(ctx context.Context, tenantID, datasetID string, chunkIDs []string, k int) ([]WikiPageCandidate, error)
+}
+
+// WikiMapVersion identifies one immutable MAP extraction for a source chunk
+// version. Key is a deterministic digest over the remaining identity fields;
+// Payload is the variant-owned JSON representation of the extraction.
+type WikiMapVersion struct {
+	Key                 string
+	TenantID            string
+	DatasetID           string
+	DocumentID          string
+	ChunkID             string
+	ContentHash         string
+	TemplateFingerprint string
+	LLMFingerprint      string
+	Payload             []byte
+}
+
+// WikiMapVersionStore persists immutable, reusable Wiki MAP results. Removing
+// or disabling a source chunk does not delete its historical versions; the
+// dataset semantic compiler decides which versions are active.
+type WikiMapVersionStore interface {
+	GetWikiMapVersions(ctx context.Context, tenantID, datasetID string, keys []string) (map[string][]byte, error)
+	PutWikiMapVersions(ctx context.Context, versions []WikiMapVersion) error
+}
+
+// WikiMapActiveState is the mutable pointer to the chunk/hash MAP versions and
+// page plan used by the latest successful document Wiki compile. Payload is
+// owned by the wiki variant so the storage layer remains schema-independent.
+type WikiMapActiveState struct {
+	Key        string
+	TenantID   string
+	DatasetID  string
+	DocumentID string
+	Payload    []byte
+}
+
+// WikiMapActiveStateStore persists the active MAP/plan snapshot separately
+// from immutable WikiMapVersion history.
+type WikiMapActiveStateStore interface {
+	GetWikiMapActiveState(ctx context.Context, tenantID, datasetID, key string) ([]byte, error)
+	PutWikiMapActiveState(ctx context.Context, state WikiMapActiveState) error
 }
 
 // RedisClient is injected only for the datasetnav variant (M8).
@@ -96,22 +229,35 @@ type RedisClient interface {
 // interfaces so tests inject stubs; production wiring lives in
 // internal/ingestion/task (see PORT_PLAN.md §4 dependency injection seam).
 type Deps struct {
+	// Progress is the fraction budget allocated to this compilation template.
+	Progress      progress.Window
 	Chat          ChatInvoker
 	Embed         Embedder
 	Tokenizer     Tokenizer
 	HistoricalKNN HistoricalKNN // optional (wiki)
 	WikiPages     WikiPageStore // optional (wiki)
-	Redis         RedisClient   // optional (datasetnav)
-	TenantID      string
-	DatasetID     string
-	// LLMMaxLength is the chat model's context window in tokens. RAPTOR uses it
-	// to truncate each cluster's texts so the summary prompt fits the window
-	// (mirrors Python self._llm_model.max_length).
-	LLMMaxLength int
+	// WikiMapVersions requires BOTH TenantID and DatasetID on every access:
+	// the DocStore-backed store keys its rows ragflow_<tenant_id>/<kb_id> and
+	// fails loudly on an empty scope.
+	WikiMapVersions WikiMapVersionStore // optional (wiki version cache)
+	Redis           RedisClient         // optional (datasetnav)
+	TenantID        string
+	DatasetID       string
+	// ModelContextLen is the chat model's context window in tokens
+	// (content_length). Prompt-packing helpers use it to size input quotas.
+	ModelContextLen int
+	// ModelMaxOutput is the chat model's generation cap (max_output), the most
+	// tokens one LLM response may emit. Cross-document merge judging packs many
+	// pairs into a single call, so the caller must cap the batch by both the
+	// input window (ModelContextLen) and this output cap; otherwise a large
+	// candidate set can overflow the model's max_output and it returns a
+	// truncated/non-JSON reply. Mirrors max_tokens generation config
+	ModelMaxOutput int
 }
 
-// DepsResolver resolves the per-run Deps from a tenant/llm/embedding triple.
-type DepsResolver func(tenantID, llmID, embeddingModel string) (Deps, error)
+// DepsResolver resolves the per-run Deps from the active task context and
+// tenant/model references.
+type DepsResolver func(ctx context.Context, tenantID, llmID, embeddingModel string) (Deps, error)
 
 // DepsResolver / SetDepsResolver / ResolveDeps are the only injection seams the
 // component exposes. The component is DB-independent: it compiles knowledge
@@ -134,14 +280,14 @@ func SetDepsResolver(r DepsResolver) {
 }
 
 // ResolveDeps resolves Deps via the installed resolver.
-func ResolveDeps(tenantID, llmID, embeddingModel string) (Deps, error) {
+func ResolveDeps(ctx context.Context, tenantID, llmID, embeddingModel string) (Deps, error) {
 	depsResolverMu.RLock()
 	r := depsResolver
 	depsResolverMu.RUnlock()
 	if r == nil {
 		return Deps{}, fmt.Errorf("knowledge_compiler: no DepsResolver registered (call common.SetDepsResolver in production wiring)")
 	}
-	return r(tenantID, llmID, embeddingModel)
+	return r(ctx, tenantID, llmID, embeddingModel)
 }
 
 // GroupResolver resolves compilation-template-group ids to the concrete
@@ -151,7 +297,7 @@ func ResolveDeps(tenantID, llmID, embeddingModel string) (Deps, error) {
 // compilation_template_group_id but no GroupResolver is installed, the
 // component fails loudly instead of silently emitting rows that miss
 // compilation_template_ids (a data-loss path).
-type GroupResolver func(ctx context.Context, tenantID string, groupIDs []string) ([]string, error)
+type GroupResolver func(ctx context.Context, db *gorm.DB, tenantID string, groupIDs []string) ([]string, error)
 
 var (
 	groupResolverMu sync.RWMutex
@@ -172,7 +318,7 @@ func SetGroupResolver(r GroupResolver) {
 // resolve. Returns an error if group ids are requested but no resolver is
 // installed, surfacing the misconfiguration instead of silently dropping the
 // compilation_template_ids stamp.
-func ResolveGroupTemplateIDs(ctx context.Context, tenantID string, groupIDs []string) ([]string, error) {
+func ResolveGroupTemplateIDs(ctx context.Context, db *gorm.DB, tenantID string, groupIDs []string) ([]string, error) {
 	if len(groupIDs) == 0 {
 		return nil, nil
 	}
@@ -182,11 +328,11 @@ func ResolveGroupTemplateIDs(ctx context.Context, tenantID string, groupIDs []st
 	if r == nil {
 		return nil, fmt.Errorf("knowledge_compiler: compilation_template_group_id provided but no GroupResolver installed (production wiring must call common.SetGroupResolver)")
 	}
-	return r(ctx, tenantID, groupIDs)
+	return r(ctx, db, tenantID, groupIDs)
 }
 
 // TemplateResolver loads a single compilation template by id for the tenant.
-type TemplateResolver func(ctx context.Context, tenantID, templateID string) (TemplateInfo, error)
+type TemplateResolver func(ctx context.Context, db *gorm.DB, tenantID, templateID string) (TemplateInfo, error)
 
 // TemplateInfo is a resolved compilation template: its id, the kind that
 // selects the Go compiler variant (see KindToVariant), and its config blob (the
@@ -216,12 +362,12 @@ func SetTemplateResolver(r TemplateResolver) {
 // ResolveTemplate loads a single compilation template by id via the installed
 // resolver. Returns an error when no resolver is installed (compilation_template_id
 // provided but unwired) rather than silently compiling with no template config.
-func ResolveTemplate(ctx context.Context, tenantID, templateID string) (TemplateInfo, error) {
+func ResolveTemplate(ctx context.Context, db *gorm.DB, tenantID, templateID string) (TemplateInfo, error) {
 	templateResolverMu.RLock()
 	r := templateResolver
 	templateResolverMu.RUnlock()
 	if r == nil {
 		return TemplateInfo{}, fmt.Errorf("knowledge_compiler: compilation_template_id provided but no TemplateResolver installed (production wiring must call common.SetTemplateResolver)")
 	}
-	return r(ctx, tenantID, templateID)
+	return r(ctx, db, tenantID, templateID)
 }

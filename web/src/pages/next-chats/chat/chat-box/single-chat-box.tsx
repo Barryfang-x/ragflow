@@ -1,12 +1,14 @@
 import { NextMessageInput } from '@/components/message-input/next';
+import { useChatSessionAccess } from '@/ee/pages/next-chats/chat-session-access';
 import MessageItem from '@/components/message-item';
 import PdfSheet from '@/components/pdf-drawer';
 import { useClickDrawer } from '@/components/pdf-drawer/hooks';
-import { MessageType } from '@/constants/chat';
+import { SettingsFormContainer } from '@/components/settings-form-container';
+import { VirtualMessageList } from '@/components/virtual-message-list';
+import { ChatSessionSource, MessageType } from '@/constants/chat';
 import { useFetchChat, useGetChatSearchParams } from '@/hooks/use-chat-request';
 import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
 import { IClientConversation } from '@/interfaces/database/chat';
-import { buildMessageUuidWithRole } from '@/utils/chat';
 import { useEffect } from 'react';
 import {
   useGetSendButtonDisabled,
@@ -14,26 +16,21 @@ import {
 } from '../../hooks/use-button-disabled';
 import { useCreateConversationBeforeUploadDocument } from '../../hooks/use-create-conversation';
 import { useSendMessage } from '../../hooks/use-send-chat-message';
-import { buildMessageItemReference } from '../../utils';
+import { useMessageReferences } from '../../hooks/use-message-references';
+import { EmptyReference } from '../../utils';
 import { useShowInternet } from '../use-show-internet';
 
 interface IProps {
-  controller: AbortController;
-  stopOutputMessage(): void;
   conversation: IClientConversation;
 }
 
-export function SingleChatBox({
-  controller,
-  stopOutputMessage,
-  conversation,
-}: IProps) {
+export function SingleChatBox({ conversation }: IProps) {
   const {
     value,
-    scrollRef,
+    virtualizer,
     messageContainerRef,
     sendLoading,
-    derivedMessages,
+    messages,
     isUploading,
     handleInputChange,
     handlePressEnter,
@@ -41,91 +38,108 @@ export function SingleChatBox({
     removeMessageById,
     handleUploadFile,
     removeFile,
-    setDerivedMessages,
-  } = useSendMessage(controller);
+    hydrateFromServer,
+    stopOutputMessage,
+  } = useSendMessage();
   const { data: userInfo } = useFetchUserInfo();
   const { data: currentDialog } = useFetchChat();
+  const { conversationId, isNew } = useGetChatSearchParams();
+  const sessionAccess = useChatSessionAccess(
+    currentDialog,
+    userInfo.id,
+    conversation.user_id,
+    !conversationId || isNew === 'true' || conversation.is_new,
+  );
   const { createConversationBeforeUploadDocument } =
     useCreateConversationBeforeUploadDocument();
-  const { conversationId } = useGetChatSearchParams();
   const disabled = useGetSendButtonDisabled();
   const sendDisabled = useSendButtonDisabled(value);
+  const isReadOnlyConversation =
+    conversation.source === ChatSessionSource.EmbedWeb ||
+    conversation.source === ChatSessionSource.ChatChannel;
   const { visible, hideModal, documentId, selectedChunk, clickDocumentButton } =
     useClickDrawer();
 
   const showInternet = useShowInternet();
 
+  const messageReferences = useMessageReferences(messages);
+
   useEffect(() => {
+    // Skip when the conversation prop is stale — its id doesn't match the
+    // URL's current conversationId. This happens during a switch (e.g.
+    // clicking "+" to create a new session): child effects fire before the
+    // parent's clear/load effect, so for one render the prop still holds the
+    // previous conversation's messages. Applying them here would leak the old
+    // conversation's content into the newly switched (or new) conversation.
+    if (conversation?.id && conversation.id !== conversationId) return;
+
     const messages = conversation?.messages;
     if (Array.isArray(messages)) {
-      setDerivedMessages((prevMessages) => {
-        // Preserve uploaded file objects from local state that the server doesn't
-        // persist (e.g. File instances). Build a map of message id → files from
-        // the current local state so they survive when server data is applied.
-        const filesMap = new Map(
-          prevMessages
-            .filter((m) => m.files?.length)
-            .map((m) => [m.id, m.files]),
-        );
-        if (filesMap.size === 0) {
-          return messages;
-        }
-        return messages.map((m) => ({
-          ...m,
-          files: filesMap.get(m.id) ?? m.files,
-        }));
-      });
+      // hydrateFromServer is a no-op while a stream is in flight, and rejects a
+      // server list shorter than the local one, so it can never truncate an
+      // answer the server hasn't persisted yet.
+      hydrateFromServer(conversationId, messages);
     }
-  }, [conversation?.messages, setDerivedMessages]);
-
-  useEffect(() => {
-    // Clear the message list after deleting the conversation.
-    if (conversationId === '') {
-      setDerivedMessages([]);
-    }
-  }, [conversationId, setDerivedMessages]);
+  }, [
+    conversation?.messages,
+    conversation?.id,
+    conversationId,
+    hydrateFromServer,
+  ]);
 
   return (
-    <section className="flex flex-col h-full gap-4">
+    <SettingsFormContainer className="flex h-full flex-col gap-4">
       <div
         ref={messageContainerRef}
         className="p-5 flex-1 overflow-auto min-h-0 scrollbar-auto"
       >
-        <div className="w-full pr-5">
-          {derivedMessages?.map((message, i) => (
+        <VirtualMessageList
+          className="w-full pr-5"
+          items={messages ?? []}
+          virtualizer={virtualizer}
+          renderItem={(message, i) => (
             <MessageItem
               loading={
                 message.role === MessageType.Assistant &&
                 sendLoading &&
-                derivedMessages.length - 1 === i
+                (messages?.length ?? 0) - 1 === i
               }
-              key={buildMessageUuidWithRole(message)}
-              item={message}
               nickname={userInfo.nickname}
               avatar={userInfo.avatar}
               avatarDialog={currentDialog.icon}
-              reference={buildMessageItemReference(
-                {
-                  messages: derivedMessages,
-                  reference: conversation.reference,
-                },
-                message,
-              )}
+              item={message}
+              reference={messageReferences.get(message) ?? EmptyReference}
               clickDocumentButton={clickDocumentButton}
               index={i}
-              removeMessageById={removeMessageById}
-              regenerateMessage={regenerateMessage}
+              isLast={(messages?.length ?? 0) - 1 === i}
+              removeMessageById={
+                isReadOnlyConversation || !sessionAccess.canDeleteMessages
+                  ? undefined
+                  : removeMessageById
+              }
+              showLikeButton={
+                !isReadOnlyConversation && sessionAccess.canFeedback
+              }
+              deleteDisabled={message.awaitingServerId}
+              regenerateMessage={
+                isReadOnlyConversation || !sessionAccess.canSend
+                  ? undefined
+                  : regenerateMessage
+              }
               sendLoading={sendLoading}
             />
-          ))}
-        </div>
-        <div ref={scrollRef} />
+          )}
+        />
       </div>
 
       <div className="p-5 pt-0">
         <NextMessageInput
-          disabled={disabled}
-          sendDisabled={sendDisabled}
+          disabled={
+            disabled || isReadOnlyConversation || !sessionAccess.canSend
+          }
+          sendDisabled={
+            sendDisabled || isReadOnlyConversation || !sessionAccess.canSend
+          }
           sendLoading={sendLoading}
           value={value}
           resize="vertical"
@@ -151,6 +165,6 @@ export function SingleChatBox({
           ></PdfSheet>
         )}
       </div>
-    </section>
+    </SettingsFormContainer>
   );
 }

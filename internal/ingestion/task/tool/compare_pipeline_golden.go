@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -101,7 +102,10 @@ func sanitizeProcessed(chunks []map[string]any) []map[string]any {
 		delete(cp, "create_time")
 		delete(cp, "create_timestamp_flt")
 		for k := range cp {
-			if strings.HasPrefix(k, "q_") && strings.HasSuffix(k, "_vec") {
+			// Use the production stripping rule so the golden compare never
+			// disagrees with the debug payload: fixed legacy keys
+			// (vector/embedding/feature/q_vec) AND q_<dim>_vec are all dropped.
+			if task.IsVectorKey(k) {
 				delete(cp, k)
 			}
 		}
@@ -204,11 +208,10 @@ func unionKeys(a map[string]any, b map[string]any) []string {
 }
 
 func cloneMap(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = v
+	if in == nil {
+		return map[string]any{}
 	}
-	return out
+	return maps.Clone(in)
 }
 
 func normalizeComparableMap(in map[string]any) map[string]any {
@@ -272,13 +275,6 @@ func readOptionalJSONMap(path string) (map[string]any, bool) {
 		exitErr(fmt.Errorf("unmarshal %s: %w", path, err))
 	}
 	return out, true
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func exitErr(err error) {

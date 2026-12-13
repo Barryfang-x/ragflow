@@ -1,15 +1,23 @@
 import { AvatarUpload } from '@/components/avatar-upload';
 import { RAGFlowFormItem } from '@/components/ragflow-form';
 import { Input } from '@/components/ui/input';
+import { DESCRIPTION_MAX_LENGTH } from '@/constants/common';
 import { t } from 'i18next';
 import { z } from 'zod';
 export const basicInfoSchema = {
   name: z.string().min(1, { message: t('setting.nameRequired') }),
   avatar: z.string().optional(),
-  description: z.string().optional(),
+  description: z
+    .string()
+    .max(DESCRIPTION_MAX_LENGTH, {
+      message: t('common.descriptionMaxLength', {
+        max: DESCRIPTION_MAX_LENGTH,
+      }),
+    })
+    .optional(),
 };
 export const defaultBasicInfo = { name: '', avatar: '', description: '' };
-export const BasicInfo = () => {
+export const BasicInfo = ({ readOnly = false }: { readOnly?: boolean }) => {
   return (
     <>
       <RAGFlowFormItem
@@ -21,7 +29,7 @@ export const BasicInfo = () => {
         // labelClassName={labelClassName || field.labelClassName}
       >
         {(field) => {
-          return <Input {...field}></Input>;
+          return <Input {...field} disabled={readOnly}></Input>;
         }}
       </RAGFlowFormItem>
       <RAGFlowFormItem
@@ -33,7 +41,11 @@ export const BasicInfo = () => {
         // labelClassName={labelClassName || field.labelClassName}
       >
         {(field) => {
-          return <AvatarUpload {...field}></AvatarUpload>;
+          return (
+            <div className={readOnly ? 'pointer-events-none opacity-60' : ''}>
+              <AvatarUpload {...field}></AvatarUpload>
+            </div>
+          );
         }}
       </RAGFlowFormItem>
       <RAGFlowFormItem
@@ -49,6 +61,8 @@ export const BasicInfo = () => {
           return (
             <Input
               {...field}
+              disabled={readOnly}
+              maxLength={DESCRIPTION_MAX_LENGTH}
               placeholder={t('memory.config.descriptionPlaceholder')}
             ></Input>
           );

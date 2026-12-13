@@ -18,23 +18,13 @@ package service
 
 import "testing"
 
-// TestThinkBlockREParityWithPython pins down the exact behaviour of
-// thinkBlockRE so it stays in sync with the Python original
-//
-//	re.sub(r"^.*</think>", "", ans, flags=re.DOTALL)
-//
-// The Python regex is greedy: with re.DOTALL the leading `.*` matches
-// as much as possible, so for an input with more than one </think>
-// the substitution strips everything up to and including the LAST
-// marker. A non-greedy `*?` would diverge here and leave the
-// tail-visible-portion of the response behind.
 // TestJSONFenceREParityWithPython pins down jsonFenceRE against the Python
 // original
 //
 //	re.sub(r"(^.*</think>|```json\n|```\n*$)", "", ans, flags=re.DOTALL)
 //
-// The Go port is split across thinkBlockRE (run first in callers) and
-// jsonFenceRE; this test exercises jsonFenceRE in isolation. The trailing
+// The Go port is split across common.StripThinkTrailing (run first in callers)
+// and jsonFenceRE; this test exercises jsonFenceRE in isolation. The trailing
 // alternative uses \n* (not \s*) so a closing fence followed by other
 // whitespace — e.g. "```   \n" — is preserved exactly as Python does.
 func TestJSONFenceREParityWithPython(t *testing.T) {
@@ -115,65 +105,68 @@ func TestJSONFenceREParityWithPython(t *testing.T) {
 	}
 }
 
-func TestThinkBlockREParityWithPython(t *testing.T) {
+// TestRenderPrompt_Characterization pins the current {{ var }} and
+// {{ var | filter(args) }} substitution behavior.
+func TestRenderPrompt_Characterization(t *testing.T) {
 	tests := []struct {
-		name string
-		in   string
-		want string
+		name     string
+		template string
+		data     map[string]interface{}
+		want     string
 	}{
 		{
-			name: "no_think_tag_unchanged",
-			in:   "plain answer, no tags",
-			want: "plain answer, no tags",
+			name:     "simple variable",
+			template: "Hello {{ name }}!",
+			data:     map[string]interface{}{"name": "Alice"},
+			want:     "Hello Alice!",
 		},
 		{
-			name: "single_think_block_stripped",
-			in:   "<think>hidden reasoning</think>visible answer",
-			want: "visible answer",
+			name:     "missing variable stays literal",
+			template: "Hi {{ missing }}",
+			data:     nil,
+			want:     "Hi {{ missing }}",
 		},
 		{
-			name: "multiline_single_think_block",
-			in:   "<think>\nline 1\nline 2\n</think>\nvisible",
-			want: "\nvisible",
+			name:     "multiple variables",
+			template: "{{a}} and {{b}}",
+			data:     map[string]interface{}{"a": "1", "b": "2"},
+			want:     "1 and 2",
 		},
 		{
-			name: "two_think_blocks_greedy_strips_to_last",
-			// Python: greedy `^.*</think>` strips
-			// "<think>A</think>part1<think>B</think>", leaving "part2".
-			// A non-greedy form would have left "part1<think>B</think>part2".
-			in:   "<think>A</think>part1<think>B</think>part2",
-			want: "part2",
+			name:     "no template",
+			template: "plain text",
+			data:     nil,
+			want:     "plain text",
 		},
 		{
-			name: "two_think_blocks_with_answer_greedy",
-			// Mirrors a real-world malformed stream where the model
-			// re-emits a stray </think> after the answer.
-			in:   "<think>reasoning</think>Answer<think>noise</think>real tail",
-			want: "real tail",
+			name:     "empty",
+			template: "",
+			data:     nil,
+			want:     "",
 		},
 		{
-			name: "unclosed_think_tag_does_not_match",
-			// No </think> at all — the regex requires the closing tag,
-			// so nothing is stripped and the original passes through.
-			in:   "<think>no closing tag here",
-			want: "<think>no closing tag here",
+			name:     "join filter",
+			template: `{{ names | join(', ') }}`,
+			data:     map[string]interface{}{"names": []string{"a", "b"}},
+			want:     "a, b",
 		},
 		{
-			name: "lookalike_closing_tag_strips_everything",
-			// Quirky but intentional parity case: the regex only requires
-			// the substring </think> to be present, regardless of whether
-			// an opening <think> exists. The Python original has the same
-			// behaviour, so the Go port must match — this is a
-			// pre-existing limitation, not a new bug.
-			in:   "use </tag> to mean end, not the same as </think>",
-			want: "",
+			name:     "unknown filter falls back to raw value",
+			template: `{{ name | upper() }}`,
+			data:     map[string]interface{}{"name": "bob"},
+			want:     "bob",
+		},
+		{
+			name:     "unclosed filter stays literal",
+			template: `{{ name | upper( }}`,
+			data:     map[string]interface{}{"name": "bob"},
+			want:     `{{ name | upper( }}`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := thinkBlockRE.ReplaceAllString(tt.in, "")
-			if got != tt.want {
-				t.Errorf("input:    %q\n got:     %q\n want:    %q", tt.in, got, tt.want)
+			if got := RenderPrompt(tt.template, tt.data); got != tt.want {
+				t.Fatalf("RenderPrompt(%q, %v) = %q, want %q", tt.template, tt.data, got, tt.want)
 			}
 		})
 	}

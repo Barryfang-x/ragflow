@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -381,7 +383,7 @@ func TestCollectGoogleModelNamesPaginates(t *testing.T) {
 	}
 	var pageTokens []string
 
-	models, err := collectGoogleModelNames(context.Background(), func(_ context.Context, pageToken string) (googleModelPage, error) {
+	models, err := collectGoogleModelNames(t.Context(), func(_ context.Context, pageToken string) (googleModelPage, error) {
 		pageTokens = append(pageTokens, pageToken)
 		if len(pageTokens) > len(pages) {
 			t.Fatalf("unexpected extra page request with token %q", pageToken)
@@ -406,7 +408,7 @@ func TestCollectGoogleModelNamesPaginates(t *testing.T) {
 }
 
 func TestCollectGoogleModelNamesPreservesEmptyResult(t *testing.T) {
-	models, err := collectGoogleModelNames(context.Background(), func(context.Context, string) (googleModelPage, error) {
+	models, err := collectGoogleModelNames(t.Context(), func(context.Context, string) (googleModelPage, error) {
 		return googleModelPage{}, nil
 	})
 	if err != nil {
@@ -421,7 +423,7 @@ func TestCollectGoogleModelNamesReturnsPageError(t *testing.T) {
 	pageErr := errors.New("next page failed")
 	calls := 0
 
-	_, err := collectGoogleModelNames(context.Background(), func(context.Context, string) (googleModelPage, error) {
+	_, err := collectGoogleModelNames(t.Context(), func(context.Context, string) (googleModelPage, error) {
 		calls++
 		if calls == 1 {
 			return googleModelPage{items: []ModelListItem{{ID: "Gemini 2.5 Flash", OwnedBy: "Google"}}, nextPageToken: "page-2"}, nil
@@ -534,7 +536,7 @@ func TestGoogleGenerateContentConfigRejectsMaxTokensOverflow(t *testing.T) {
 		t.Fatalf("cfg = %#v, want nil on error", cfg)
 	}
 
-	maxInt32 := int(math.MaxInt32)
+	maxInt32 := math.MaxInt32
 	cfg, err = googleGenerateContentConfig(&ChatConfig{MaxTokens: &maxInt32}, nil)
 	if err != nil {
 		t.Fatalf("googleGenerateContentConfig error = %v", err)
@@ -723,4 +725,36 @@ func TestGoogleUsageFromMetadataIncludesToolUsePromptTokens(t *testing.T) {
 
 func stringPtr(value string) *string {
 	return &value
+}
+
+func TestGoogleModelChatStreamlyReturnsContextErrOnCancel(t *testing.T) {
+	withSSRFBypass(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial chunk\"}]}}]}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	model := NewGoogleModel(map[string]string{"default": srv.URL}, URLSuffix{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	apiKey := "test-api-key"
+	var got strings.Builder
+	err := model.ChatStreamlyWithSender(ctx, "gemini-2.5-flash", []Message{{Role: "user", Content: "hi"}}, &APIConfig{ApiKey: &apiKey}, nil, nil, func(answer, _ *string) error {
+		if answer != nil {
+			got.WriteString(*answer)
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ChatStreamlyWithSender err = %v, want context.Canceled (partial=%q)", err, got.String())
+	}
 }

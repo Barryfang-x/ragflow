@@ -5,42 +5,30 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
 import { CrossLanguageFormField } from '@/components/cross-language-form-field';
-import { FormContainer } from '@/components/form-container';
+import { NextMessageInput } from '@/components/message-input/next';
+import { RerankCandidatesCountFormField } from '@/components/rerank-candidates-count-item';
 import {
   MetadataFilter,
   MetadataFilterSchema,
 } from '@/components/metadata-filter';
-import {
-  RerankFormFields,
-  initialTopKValue,
-  topKSchema,
-} from '@/components/rerank';
+import { RerankFormFields } from '@/components/rerank';
 import {
   SimilaritySliderFormField,
   initialSimilarityThresholdValue,
-  initialVectorSimilarityWeightValue,
+  initialKeywordsSimilarityWeightValue,
   similarityThresholdSchema,
-  vectorSimilarityWeightSchema,
+  keywordsSimilarityWeightSchema,
 } from '@/components/similarity-slider';
 import { TopSelectFormItem } from '@/components/top-select';
-import { ButtonLoading } from '@/components/ui/button';
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormMessage,
-} from '@/components/ui/form';
-import { Textarea } from '@/components/ui/textarea';
+import { Form, FormField, FormItem, FormMessage } from '@/components/ui/form';
 
 import { useTestRetrieval } from '@/hooks/use-knowledge-request';
 import { ITestRetrievalRequestBody } from '@/interfaces/request/knowledge';
 import { trim } from 'lodash';
-import { Send } from 'lucide-react';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
-import { useKnowledgeBaseContext } from '../contexts/knowledge-base-context';
+import { useResourceTenantId } from '../contexts/knowledge-base-context';
 
 type TestingFormProps = Pick<
   ReturnType<typeof useTestRetrieval>,
@@ -54,28 +42,39 @@ export default function TestingForm({
 }: TestingFormProps) {
   const { t } = useTranslation();
   const { id } = useParams();
+  const resourceTenantId = useResourceTenantId();
   const knowledgeBaseId = id;
+  const integerValidationMessage = t('knowledgeDetails.testIntegerValidation');
 
-  const formSchema = z.object({
-    question: z.string().min(1, {
-      message: t('knowledgeDetails.testTextPlaceholder'),
-    }),
-    ...similarityThresholdSchema,
-    ...vectorSimilarityWeightSchema,
-    ...topKSchema,
-    dataset_ids: z.array(z.string()).optional(),
-    ...MetadataFilterSchema,
-    size: z.number().optional(),
-  });
+  const formSchema = z
+    .object({
+      question: z.string().min(1, {
+        message: t('knowledgeDetails.testTextPlaceholder'),
+      }),
+      ...similarityThresholdSchema,
+      ...keywordsSimilarityWeightSchema,
+      dataset_ids: z.array(z.string()).optional(),
+      ...MetadataFilterSchema,
+      page_size: z.number().int(integerValidationMessage).min(1).max(100),
+      rerank_candidates_count: z
+        .number()
+        .int(integerValidationMessage)
+        .min(64)
+        .max(256),
+    })
+    .refine((values) => values.rerank_candidates_count >= values.page_size, {
+      message: t('chat.rerankCandidatesCountValidation'),
+      path: ['rerank_candidates_count'],
+    });
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       ...initialSimilarityThresholdValue,
-      ...initialVectorSimilarityWeightValue,
-      ...initialTopKValue,
+      ...initialKeywordsSimilarityWeightValue,
       dataset_ids: [knowledgeBaseId],
-      size: 10,
+      page_size: 10,
+      rerank_candidates_count: 64,
     },
   });
 
@@ -87,30 +86,32 @@ export default function TestingForm({
     setValues(values as ITestRetrievalRequestBody);
   }, [setValues, values]);
 
-  function onSubmit() {
+  const onSubmit = useCallback(() => {
     refetch();
-  }
+  }, [refetch]);
+
+  const handlePressEnter = useCallback(() => {
+    form.handleSubmit(onSubmit)();
+  }, [form, onSubmit]);
 
   return (
     <Form {...form}>
-      <form
-        className="size-full flex flex-col"
-        onSubmit={form.handleSubmit(onSubmit)}
-      >
+      <div className="size-full flex flex-col">
         <div className="px-5 h-0 flex-1">
-          <FormContainer className="p-5 h-full overflow-auto">
+          <section className="h-full overflow-auto space-y-5">
             <SimilaritySliderFormField
               isTooltipShown={true}
             ></SimilaritySliderFormField>
             <RerankFormFields
-              ownerTenantId={useKnowledgeBaseContext().knowledgeBase?.tenant_id}
+              resourceTenantId={resourceTenantId}
             ></RerankFormFields>
             <CrossLanguageFormField
               name={'cross_languages'}
             ></CrossLanguageFormField>
             <MetadataFilter prefix=""></MetadataFilter>
+            <RerankCandidatesCountFormField></RerankCandidatesCountFormField>
             <TopSelectFormItem></TopSelectFormItem>
-          </FormContainer>
+          </section>
         </div>
 
         <footer className="flex-0 p-5">
@@ -119,28 +120,23 @@ export default function TestingForm({
             name="question"
             render={({ field }) => (
               <FormItem>
-                <FormControl>
-                  <Textarea {...field}></Textarea>
-                </FormControl>
-
+                <NextMessageInput
+                  disabled={false}
+                  value={field.value ?? ''}
+                  sendDisabled={!trim(question)}
+                  sendLoading={loading}
+                  showFileUpload={false}
+                  showAudio={false}
+                  placeholder={t('knowledgeDetails.testTextPlaceholder')}
+                  onInputChange={field.onChange}
+                  onPressEnter={handlePressEnter}
+                />
                 <FormMessage />
               </FormItem>
             )}
           />
-
-          <div className="mt-2.5 text-end">
-            <ButtonLoading
-              type="submit"
-              disabled={!trim(question)}
-              loading={loading}
-            >
-              {/* {!loading && <CirclePlay />} */}
-              {t('knowledgeDetails.testingLabel')}
-              <Send />
-            </ButtonLoading>
-          </div>
         </footer>
-      </form>
+      </div>
     </Form>
   );
 }

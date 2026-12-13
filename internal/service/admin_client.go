@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/server"
 	"ragflow/internal/utility"
@@ -28,32 +29,30 @@ import (
 	"go.uber.org/zap"
 )
 
-var AdminServiceClient *AdminClient
-
 // AdminClient is responsible for sending heartbeat reports to the admin server
 type AdminClient struct {
-	client       *utility.HTTPClient
-	logger       *zap.Logger
-	serverType   common.ServerType
-	serverName   string
-	host         string
-	port         int
-	version      string
-	lastSuccess  bool
-	attemptCount int
+	licenseStatusCode common.ErrorCode
+	client            *utility.HTTPClient
+	serverType        common.ServerType
+	serverName        string
+	host              string
+	port              int
+	version           string
+	lastSuccess       bool
+	attemptCount      int
 }
 
 // NewAdminClient creates a new heartbeat service instance
-func NewAdminClient(logger *zap.Logger, serverType common.ServerType, serverName, host string, port int) *AdminClient {
+func NewAdminClient(serverType common.ServerType, serverName, host string, port int) *AdminClient {
 	return &AdminClient{
-		logger:       logger,
-		serverType:   serverType,
-		serverName:   serverName,
-		host:         host,
-		port:         port,
-		version:      common.GetRAGFlowVersion(),
-		lastSuccess:  false,
-		attemptCount: 0,
+		licenseStatusCode: common.CodeSuccess,
+		serverType:        serverType,
+		serverName:        serverName,
+		host:              host,
+		port:              port,
+		version:           common.GetRAGFlowVersion(),
+		lastSuccess:       false,
+		attemptCount:      0,
 	}
 }
 
@@ -71,10 +70,15 @@ func (h *AdminClient) InitHTTPClient() error {
 		WithTimeout(10 * time.Second).
 		Build()
 
-	h.logger.Info("Heartbeat HTTP client initialized",
+	common.Info("Heartbeat HTTP client initialized",
 		zap.String("admin_host", adminConfig.Host),
 		zap.Int("admin_port", adminConfig.HTTPPort),
 	)
+
+	err := h.InitHTTPClientEE()
+	if err != nil {
+		common.Fatal(fmt.Sprintf("failed to init enterprise service: %v", err))
+	}
 
 	return nil
 }
@@ -82,7 +86,7 @@ func (h *AdminClient) InitHTTPClient() error {
 // SendHeartbeat sends a heartbeat message to the admin server
 func (h *AdminClient) SendHeartbeat() error {
 
-	if h.attemptCount < 10 {
+	if h.attemptCount < 3 {
 		if h.lastSuccess {
 			h.attemptCount++
 			return nil
@@ -93,7 +97,7 @@ func (h *AdminClient) SendHeartbeat() error {
 
 	if h.client == nil {
 		if err := h.InitHTTPClient(); err != nil {
-			h.logger.Error("Failed to initialize HTTP client", zap.Error(err))
+			common.Error("failed to initialize HTTP client", err)
 			return err
 		}
 	}
@@ -110,9 +114,17 @@ func (h *AdminClient) SendHeartbeat() error {
 		Ext:         nil,
 	}
 
-	jsonData, err := json.Marshal(message)
+	var err error
+	message, err = h.EnrichMessage(message)
 	if err != nil {
-		h.logger.Error("Failed to marshal heartbeat message", zap.Error(err))
+		common.Error("failed to enrich heartbeat message", err)
+		return err
+	}
+
+	var jsonData []byte
+	jsonData, err = json.Marshal(message)
+	if err != nil {
+		common.Error("failed to marshal heartbeat message", err)
 		return err
 	}
 
@@ -122,24 +134,46 @@ func (h *AdminClient) SendHeartbeat() error {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
-		// extract the Code and Message field of the response
-		var responseBody map[string]interface{}
-		err = json.NewDecoder(resp.Body).Decode(&responseBody)
-		if err != nil {
-			return err
-		}
-		code, ok := responseBody["code"].(float64)
-		if !ok {
-			return fmt.Errorf("unexpected heartbeat response (status %d): missing or non-numeric \"code\" field", resp.StatusCode)
-		}
-		responseCode := common.ErrorCode(code)
-		if responseCode != common.CodeLicenseValid {
-			return errors.New(responseCode.Message())
-		}
+	// extract the Code and Message field of the response
+	var responseBody map[string]interface{}
+	err = json.NewDecoder(resp.Body).Decode(&responseBody)
+	if err != nil {
+		return err
+	}
+	code, ok := responseBody["code"].(float64)
+	if !ok {
+		return fmt.Errorf("unexpected heartbeat response (status %d): missing or non-numeric \"code\" field", resp.StatusCode)
 	}
 
-	h.logger.Debug("Heartbeat sent successfully",
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("error HTTP status code: %d", resp.StatusCode)
+	}
+
+	responseCode := common.ErrorCode(code)
+	if responseCode != common.CodeLicenseValid {
+		if responseCode != h.licenseStatusCode {
+			h.licenseStatusCode = responseCode
+			common.Warn(fmt.Sprintf("Heartbeat response error: %s, code: %d", responseCode.Message(), responseCode))
+		}
+
+		var errorMessage string
+		errorMessage, ok = responseBody["message"].(string)
+		if !ok {
+			errorMessage = responseCode.Message()
+		}
+
+		return errors.New(errorMessage)
+	}
+	h.licenseStatusCode = responseCode
+
+	responseData := responseBody["data"]
+	err = h.UpdateClient(responseData)
+	if err != nil {
+		common.Error("failed to update client info", err)
+		return err
+	}
+
+	common.Debug("Heartbeat sent successfully",
 		zap.String("server_id", h.serverName),
 		zap.String("server_type", string(h.serverType)),
 	)

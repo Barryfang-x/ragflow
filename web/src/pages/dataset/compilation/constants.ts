@@ -1,15 +1,35 @@
-import { GenerateType } from '@/constants/knowledge';
+import {
+  ViewMode as PrivateViewMode,
+  StructureKinds as PrivateStructureKinds,
+  ViewModeLabelKeyMap as PrivateViewModeLabelKeyMap,
+  ViewModeIconMap as PrivateViewModeIconMap,
+  ProcessingTypeViewModeMap as PrivateProcessingTypeViewModeMap,
+  ViewModeGenerateTypeMap as PrivateViewModeGenerateTypeMap,
+  ViewModePresenceKindMap as PrivateViewModePresenceKindMap,
+} from '@/ee/pages/dataset/compilation/constants';
+import { GenerateType, ProcessingType } from '@/constants/knowledge';
+import {
+  BookOpenText,
+  ListIndentDecrease,
+  ListTree,
+  Waypoints,
+  type LucideIcon,
+} from 'lucide-react';
 
-export enum ViewMode {
+enum BaseViewMode {
   LlmWiki = 'llm-wiki',
   Skills = 'skills',
   Tree = 'tree',
   Graph = 'graph',
   MindMap = 'mindmap',
-  Timeline = 'timeline',
-  // SessionEssence = 'session_essence',
-  // SessionGraph = 'session_graph',
 }
+
+export const ViewMode = { ...BaseViewMode, ...PrivateViewMode };
+export type ViewMode = (typeof ViewMode)[keyof typeof ViewMode];
+
+export const VisibleViewModes = Object.values(ViewMode).filter(
+  (mode) => mode !== ViewMode.Skills,
+);
 
 export enum LeftPanelTab {
   Contents = 'contents',
@@ -19,25 +39,44 @@ export enum LeftPanelTab {
 export const StructureKinds = [
   ViewMode.Graph,
   ViewMode.MindMap,
-  ViewMode.Timeline,
-  // ViewMode.SessionEssence,
-  // ViewMode.SessionGraph,
+  ...PrivateStructureKinds,
 ] as const;
 
 export type StructureKind = (typeof StructureKinds)[number];
 
 export const ViewModeLabelKeyMap: Record<ViewMode, string> = {
-  [ViewMode.LlmWiki]: 'knowledgeDetails.llmWiki',
-  [ViewMode.Skills]: 'knowledgeDetails.skills',
-  [ViewMode.Tree]: 'knowledgeDetails.navTree',
-  [ViewMode.Graph]: 'knowledgeDetails.structureGraph',
-  [ViewMode.MindMap]: 'knowledgeDetails.structureMindmap',
-  [ViewMode.Timeline]: 'knowledgeDetails.structureTimeline',
-  // [ViewMode.SessionEssence]: 'knowledgeDetails.structureSessionEssence',
-  // [ViewMode.SessionGraph]: 'knowledgeDetails.structureSessionGraph',
+  [ViewMode.LlmWiki]: 'knowledgeCompilation.llmWiki',
+  [ViewMode.Skills]: 'knowledgeCompilation.skills',
+  [ViewMode.Tree]: 'knowledgeCompilation.navTree',
+  [ViewMode.Graph]: 'knowledgeCompilation.graph',
+  [ViewMode.MindMap]: 'knowledgeCompilation.structureMindmap',
+  ...PrivateViewModeLabelKeyMap,
 };
 
-export type GenerableViewMode = Exclude<ViewMode, ViewMode.Tree>;
+export type GenerableViewMode = Exclude<ViewMode, typeof ViewMode.Tree>;
+
+export const ViewModeIconMap: Partial<Record<ViewMode, LucideIcon>> = {
+  [ViewMode.LlmWiki]: BookOpenText,
+  [ViewMode.Tree]: ListTree,
+  [ViewMode.Graph]: Waypoints,
+  [ViewMode.MindMap]: ListIndentDecrease,
+  ...PrivateViewModeIconMap,
+};
+
+// Dataset-log task_type values that correspond to a compilation view.
+// 'wiki'/'RAPTOR'/'GraphRAG' are legacy task types; Tree and PageIndex
+// both surface in the Tree/PageIndex view.
+export const ProcessingTypeViewModeMap: Record<string, ViewMode> = {
+  [ProcessingType.artifact]: ViewMode.LlmWiki,
+  [ProcessingType.wiki]: ViewMode.LlmWiki,
+  [ProcessingType.raptor]: ViewMode.Tree,
+  [ProcessingType.tree]: ViewMode.Tree,
+  [ProcessingType.pageIndex]: ViewMode.Tree,
+  [ProcessingType.knowledgeGraph]: ViewMode.Graph,
+  GraphRAG: ViewMode.Graph,
+  [ProcessingType.mindmap]: ViewMode.MindMap,
+  ...PrivateProcessingTypeViewModeMap,
+};
 
 export const ViewModeGenerateTypeMap: Record<GenerableViewMode, GenerateType> =
   {
@@ -45,7 +84,16 @@ export const ViewModeGenerateTypeMap: Record<GenerableViewMode, GenerateType> =
     [ViewMode.Skills]: GenerateType.ToSkills,
     [ViewMode.Graph]: GenerateType.KnowledgeGraph,
     [ViewMode.MindMap]: GenerateType.MindMap,
-    [ViewMode.Timeline]: GenerateType.Timeline,
-    // [ViewMode.SessionEssence]: GenerateType.SessionEssence,
-    // [ViewMode.SessionGraph]: GenerateType.SessionGraph,
+    ...PrivateViewModeGenerateTypeMap,
   };
+
+// ViewModePresenceKindMap names the compiled kind each view probes through
+// /datasets/:id/compilation/presence. Skills has no dot (the menu hides it) and
+// enterprise view modes contribute their own entry.
+export const ViewModePresenceKindMap: Partial<Record<ViewMode, string>> = {
+  [ViewMode.LlmWiki]: 'wiki',
+  [ViewMode.Tree]: 'tree',
+  [ViewMode.Graph]: 'graph',
+  [ViewMode.MindMap]: 'mindmap',
+  ...PrivateViewModePresenceKindMap,
+};

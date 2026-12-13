@@ -1,21 +1,40 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import {
   DynamicForm,
   DynamicFormRef,
   FormFieldConfig,
   FormFieldType,
 } from '@/components/dynamic-form';
+import { PageFrame } from '@/components/page-frame';
+import { SettingsFormContainer } from '@/components/settings-form-container';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Separator } from '@/components/ui/separator';
 import { RunningStatus, RunningStatusOld } from '@/constants/knowledge';
+import { shouldDisableEeDataSourceField } from '@/ee/pages/user-setting/data-source/ee-extensions';
 import { isEqual } from 'lodash';
+import { ArrowLeft, RefreshCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FieldValues } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
   DataSourceFormDefaultValues,
-  DataSourceKey,
   getCommonExtraDefaultValues,
   getDataSourceFormBaseFields,
   getDataSourceFieldsWithExtras,
@@ -33,6 +52,13 @@ import { DataSourceLogsTable } from './log-table';
 const SourceDetailPage = () => {
   const { t } = useTranslation();
   const formRef = useRef<DynamicFormRef>(null);
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const connectorId = searchParams.get('id')!;
+
+  const handleBack = useCallback(() => {
+    navigate(-1);
+  }, [navigate]);
 
   const { data: detail } = useFetchDataSourceDetail();
   const { updateStatus, loading: statusUpdateLoading } =
@@ -59,6 +85,7 @@ const SourceDetailPage = () => {
             <Input
               {...fieldProps}
               type={FormFieldType.Number}
+              placeholder="e.g. 60"
               suffix={
                 <span className="px-2 text-text-secondary italic">
                   {t('setting.minutes')}
@@ -73,10 +100,12 @@ const SourceDetailPage = () => {
         name: 'refresh_freq',
         type: FormFieldType.Number,
         required: false,
+        placeholder: 'e.g. 60',
         render: (fieldProps: FormFieldConfig) => (
           <Input
             {...fieldProps}
             type={FormFieldType.Number}
+            placeholder="e.g. 60"
             suffix={
               <span className="px-2 text-text-secondary italic">
                 {t('setting.minutes')}
@@ -90,12 +119,14 @@ const SourceDetailPage = () => {
         name: 'timeout_secs',
         type: FormFieldType.Number,
         required: false,
+        placeholder: 'e.g. 3600',
         render: (fieldProps: FormFieldConfig) => (
           <div className="flex items-center gap-1 w-full relative">
             <div className="flex-1">
               <Input
                 {...fieldProps}
                 type={FormFieldType.Number}
+                placeholder="e.g. 3600"
                 suffix={
                   <span className="px-2 text-text-secondary italic">
                     {t('setting.seconds')}
@@ -125,6 +156,7 @@ const SourceDetailPage = () => {
       ...field,
       horizontal: true,
       onChange: undefined,
+      ...(shouldDisableEeDataSourceField(field.name) ? { disabled: true } : {}),
     }));
   }, [detail, customFields, t]);
 
@@ -142,7 +174,11 @@ const SourceDetailPage = () => {
   }, [detail]);
 
   const { addLoading, handleAddOk } = useAddDataSource({ isEdit: true });
-  const { loading: testLoading, handleTest } = useTestDataSource();
+  const { loading: testLoading, handleTest } = useTestDataSource(
+    formRef,
+    connectorId,
+    fields,
+  );
 
   const onSubmit = useCallback(() => {
     formRef?.current?.submit();
@@ -211,59 +247,70 @@ const SourceDetailPage = () => {
   }, [defaultValues, fields]);
 
   return (
-    <div className="px-10 py-5">
-      {/* <BackButton /> */}
-      <Card className="bg-transparent border border-border-button px-5 pt-[10px] pb-5 rounded-md mt-5">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 p-0 pb-3">
-          {/* <Users className="mr-2 h-5 w-5 text-[#1677ff]" /> */}
-          <CardTitle className="text-2xl text-text-primary flex gap-1 items-center font-normal pb-3">
-            {detailInfo?.icon}
-            {detail?.name}
-          </CardTitle>
-        </CardHeader>
-        <Separator className="border-border-button bg-border-button w-[calc(100%+2rem)] -translate-x-4 -translate-y-4" />
-        <CardContent className="p-2 flex flex-col gap-10 max-h-[calc(100vh-230px)] overflow-y-auto scrollbar-auto">
-          <div className="max-w-[1200px]">
-            <DynamicForm.Root
-              ref={formRef}
-              fields={fields}
-              onSubmit={(data) => handleAddOk(data)}
-              defaultValues={defaultValues}
-            />
-          </div>
-          <div className="max-w-[1200px] flex justify-end gap-2">
-            {(detail?.source === DataSourceKey.REST_API ||
-              detail?.source === DataSourceKey.BIGQUERY) && (
+    <div className="h-full pt-2.5">
+      <PageFrame>
+        <SettingsFormContainer className="flex min-h-0 flex-1 flex-col">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 p-5 shrink-0">
+            <CardTitle className="text-2xl text-text-primary flex gap-1 items-center font-normal">
               <Button
                 type="button"
-                variant="outline"
-                onClick={handleTest}
-                disabled={testLoading}
-                loading={testLoading}
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('common.back')}
+                title={t('common.back')}
+                onClick={handleBack}
               >
-                {t('setting.restApiTestConnection')}
+                <ArrowLeft className="size-4" />
               </Button>
-            )}
-            <Button
-              type="button"
-              onClick={handlePrimaryAction}
-              disabled={addLoading || statusUpdateLoading}
-              loading={
-                (addLoading && actionMode === 'save') ||
-                (statusUpdateLoading && actionMode !== 'save')
-              }
-            >
-              {primaryActionLabel}
-            </Button>
-          </div>
-          <section className="flex flex-col gap-2">
-            <div className="text-2xl text-text-primary mb-2">
-              {t('setting.log')}
+              {detailInfo?.icon}
+              {detail?.name}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="px-5 py-0 flex-1 min-h-0 overflow-y-auto scrollbar-auto">
+            <div className="flex min-h-full flex-col gap-10">
+              <div className="shrink-0">
+                <DynamicForm.Root
+                  ref={formRef}
+                  fields={fields}
+                  onSubmit={(data) => handleAddOk(data)}
+                  defaultValues={defaultValues}
+                />
+              </div>
+              <div className="flex shrink-0 justify-between gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleTest}
+                  disabled={testLoading}
+                >
+                  <RefreshCcw
+                    size={14}
+                    className={testLoading ? 'animate-spin-reverse' : ''}
+                  />
+                  {t('setting.dataSourceTestConnection')}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handlePrimaryAction}
+                  disabled={addLoading || statusUpdateLoading}
+                  loading={
+                    (addLoading && actionMode === 'save') ||
+                    (statusUpdateLoading && actionMode !== 'save')
+                  }
+                >
+                  {primaryActionLabel}
+                </Button>
+              </div>
+              <section className="flex flex-1 flex-col gap-2">
+                <div className="mb-2 shrink-0 text-2xl text-text-primary">
+                  {t('setting.log')}
+                </div>
+                <DataSourceLogsTable autoRefresh={isConnectorActive} />
+              </section>
             </div>
-            <DataSourceLogsTable autoRefresh={isConnectorActive} />
-          </section>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </SettingsFormContainer>
+      </PageFrame>
     </div>
   );
 };

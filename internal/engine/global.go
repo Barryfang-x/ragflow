@@ -17,16 +17,13 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"sync"
+
 	"ragflow/internal/common"
 	"ragflow/internal/engine/nats"
 	"ragflow/internal/server"
-	"sync"
-
-	"ragflow/internal/engine/elasticsearch"
-	"ragflow/internal/engine/infinity"
-	"ragflow/internal/engine/serenedb"
-
 	"ragflow/internal/tokenizer"
 
 	"go.uber.org/zap"
@@ -40,29 +37,21 @@ var (
 )
 
 // InitDocEngine initializes document engine
-func InitDocEngine() error {
+func InitDocEngine(ctx context.Context) error {
 
 	var initErr error
 	once.Do(func() {
-		globalConfig := server.GetConfig()
-		engineType = globalConfig.DocEngineType()
+		engineType = server.GetConfig().DocEngineType()
 		tokenizer.SetEngineType(engineType)
-		var err error
-		switch engineType {
-		case "elasticsearch":
-			globalEngine, err = elasticsearch.NewEngine(globalConfig.GetElasticsearchConfig())
-		case "infinity":
-			globalEngine, err = infinity.NewEngine(globalConfig.GetInfinityConfig())
-		case "serenedb":
-			globalEngine, err = serenedb.NewEngine(globalConfig.GetSereneDBConfig())
-		default:
-			err = fmt.Errorf("unsupported doc engine type: %s", engineType)
-		}
+		engine, err := newDocEngine(ctx, engineType)
+		globalEngine = engine
 
 		if err != nil {
 			initErr = fmt.Errorf("failed to create doc engine: %w", err)
 			return
 		}
+		registerChunkHistory(globalEngine)
+		registerMetadataHistory(globalEngine)
 		common.Info("Doc engine initialized", zap.String("type", engineType))
 	})
 	return initErr
@@ -103,7 +92,10 @@ func InitMessageQueue() error {
 	switch messageQueueType {
 	case "nats":
 		natsConfig := globalConfig.GetNATSConfig()
-		messageQueueEngine = nats.NewNatsEngine(natsConfig.Host, natsConfig.Port)
+		messageQueueEngine = nats.NewNatsEngine(
+			natsConfig.Host,
+			natsConfig.Port,
+		)
 		err := messageQueueEngine.Init()
 		if err != nil {
 			return err

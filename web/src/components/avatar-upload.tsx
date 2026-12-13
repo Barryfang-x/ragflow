@@ -1,3 +1,19 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { combineRefs } from '@/lib/utils';
 import { transformFile2Base64 } from '@/utils/file-util';
 import { LucidePencil, LucidePlus, LucideX } from 'lucide-react';
@@ -21,6 +37,7 @@ const MaxAvatarFileSize = 4 * 1024 * 1024;
 type AvatarUploadProps = {
   value?: string;
   onChange?: (value: string) => void;
+  disabled?: boolean;
   tips?: string;
   uploadInputTestId?: string;
   removeButtonTestId?: string;
@@ -33,6 +50,7 @@ export const AvatarUpload = forwardRef<HTMLInputElement, AvatarUploadProps>(
     {
       value,
       onChange,
+      disabled = false,
       tips,
       uploadInputTestId,
       removeButtonTestId,
@@ -271,6 +289,7 @@ export const AvatarUpload = forwardRef<HTMLInputElement, AvatarUploadProps>(
 
           {!avatarBase64Str ? (
             <Button
+              disabled={disabled}
               variant="dashed"
               size="icon"
               className="size-16 flex flex-col items-center gap-1 !bg-transparent"
@@ -286,6 +305,7 @@ export const AvatarUpload = forwardRef<HTMLInputElement, AvatarUploadProps>(
           ) : (
             <div className="size-16 relative grid place-content-center">
               <Button
+                disabled={disabled}
                 variant="transparent"
                 size="icon"
                 type="button"
@@ -311,6 +331,7 @@ export const AvatarUpload = forwardRef<HTMLInputElement, AvatarUploadProps>(
               </Button>
 
               <Button
+                disabled={disabled}
                 onClick={handleRemove}
                 size="icon"
                 className="border-background focus-visible:border-background absolute -top-2 -right-2 size-6 rounded-full border-2 shadow-none z-10"

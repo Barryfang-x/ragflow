@@ -1,12 +1,33 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { IconFontFill } from '@/components/icon-font';
 import SvgIcon from '@/components/svg-icon';
 import queritLogo from '@/assets/querit.png';
+import search1apiLogo from '@/assets/search1api.png';
+import searchapiLogo from '@/assets/searchapi.png';
+import octenLogo from '@/assets/svg/octen.svg';
+import specstreamLogo from '@/assets/svg/specstream.svg';
+import anySearchLogo from '@/assets/anysearch.webp';
+import { EnterpriseOperatorIconMap } from '@/ee/components/operator-icon';
 import { cn } from '@/lib/utils';
 import {
   Columns3Cog,
   FileCode,
   FileText,
-  Globe,
   HousePlus,
   Infinity as InfinityIcon,
   LogOut,
@@ -56,9 +77,23 @@ export const SVGIconMap = {
   [Operator.BGPT]: 'bgpt',
   [Operator.SearXNG]: 'searxng',
   [Operator.KeenableSearch]: 'keenable',
+  [Operator.YouComSearch]: 'youcom',
+  [Operator.PerplexitySearch]: 'perplexity',
+  [Operator.SofyaSearch]: 'sofya',
   [Operator.TavilyExtract]: 'tavily',
   [Operator.TavilySearch]: 'tavily',
+  [Operator.QueritContents]: 'querit',
   [Operator.QueritSearch]: 'querit',
+  [Operator.Search1APISearch]: 'search1api',
+  [Operator.Search1APICrawl]: 'search1api',
+  [Operator.SearchApiSearch]: 'searchapi',
+  [Operator.OctenSearch]: 'octen',
+  [Operator.SpecStreamSearch]: 'specstream',
+  [Operator.SpecStreamExtract]: 'specstream',
+  [Operator.AnySearchSearch]: 'anysearch',
+  [Operator.AnySearchDiscover]: 'anysearch',
+  [Operator.AnySearchExtract]: 'anysearch',
+  [Operator.Datacircle]: 'datacircle',
   [Operator.Wikipedia]: 'wikipedia',
   [Operator.YahooFinance]: 'yahoo-finance',
   [Operator.WenCai]: 'wencai',
@@ -69,15 +104,35 @@ export const LucideIconMap = {
   [Operator.Loop]: InfinityIcon,
   [Operator.ExitLoop]: LogOut,
   [Operator.DocGenerator]: FileText,
-  [Operator.Browser]: Globe,
   [Operator.Compiler]: Columns3Cog,
   [Operator.File]: LucideFile,
   [Operator.Parser]: LucideFilePlay,
   [Operator.Tokenizer]: LucideListPlus,
+  [Operator.GeneralChunker]: LucideBlocks,
   [Operator.TokenChunker]: LucideBlocks,
   [Operator.TitleChunker]: LucideHeading,
   [Operator.Extractor]: LucideFileStack,
 };
+
+function ScoredSwitchMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={cn('size-5', className)}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="10" fill="currentColor" />
+      <path
+        d="M7 12.2 10.3 15.6 17 8.4"
+        fill="none"
+        stroke="var(--bg-base, #fff)"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 const Empty = () => {
   return <div className="hidden"></div>;
@@ -105,9 +160,11 @@ class SvgErrorBoundary extends Component<{
 const OperatorIcon = ({ name, className }: IProps) => {
   const Icon = OperatorIconMap[name as keyof typeof OperatorIconMap];
   const svgIcon = SVGIconMap[name as keyof typeof SVGIconMap];
-  const LucideIcon = LucideIconMap[name as keyof typeof LucideIconMap];
+  const LucideIcon =
+    LucideIconMap[name as keyof typeof LucideIconMap] ??
+    EnterpriseOperatorIconMap[name];
 
-  if (name === Operator.QueritSearch) {
+  if (name === Operator.QueritContents || name === Operator.QueritSearch) {
     return (
       <img
         src={queritLogo}
@@ -115,6 +172,67 @@ const OperatorIcon = ({ name, className }: IProps) => {
         className={cn('size-5 object-contain', className)}
       />
     );
+  }
+
+  if (name === Operator.Search1APISearch || name === Operator.Search1APICrawl) {
+    return (
+      <img
+        src={search1apiLogo}
+        alt=""
+        className={cn('size-5 object-contain', className)}
+      />
+    );
+  }
+
+  if (name === Operator.SearchApiSearch) {
+    return (
+      <img
+        src={searchapiLogo}
+        alt=""
+        className={cn('size-5 object-contain', className)}
+      />
+    );
+  }
+
+  if (name === Operator.OctenSearch) {
+    return (
+      <img
+        src={octenLogo}
+        alt=""
+        className={cn('size-5 object-contain', className)}
+      />
+    );
+  }
+
+  if (
+    name === Operator.SpecStreamSearch ||
+    name === Operator.SpecStreamExtract
+  ) {
+    return (
+      <img
+        src={specstreamLogo}
+        alt=""
+        className={cn('size-5 object-contain', className)}
+      />
+    );
+  }
+
+  if (
+    name === Operator.AnySearchSearch ||
+    name === Operator.AnySearchDiscover ||
+    name === Operator.AnySearchExtract
+  ) {
+    return (
+      <img
+        src={anySearchLogo}
+        alt=""
+        className={cn('size-5 object-contain', className)}
+      />
+    );
+  }
+
+  if (name === Operator.ScoredSwitch) {
+    return <ScoredSwitchMark className={className} />;
   }
 
   if (name === Operator.Begin) {

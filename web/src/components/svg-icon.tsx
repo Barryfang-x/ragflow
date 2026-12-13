@@ -1,28 +1,28 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { IconMap, LLMFactory } from '@/constants/llm';
 import { cn } from '@/lib/utils';
 import Icon from '@ant-design/icons';
 import { IconComponentProps } from '@ant-design/icons/lib/components/Icon';
+import { File as LucideFile } from 'lucide-react';
 import { memo, useMemo } from 'react';
 import { IconFontFill } from './icon-font';
 import { RAGFlowAvatar } from './ragflow-avatar';
 import { useIsDarkTheme } from './theme-provider';
-
-// const importAll = (requireContext: __WebpackModuleApi.RequireContext) => {
-//   const list = requireContext.keys().map((key) => {
-//     const name = key.replace(/\.\/(.*)\.\w+$/, '$1');
-//     return { name, value: requireContext(key) };
-//   });
-//   return list;
-// };
-
-// let routeList: { name: string; value: string }[] = [];
-
-// try {
-//   routeList = importAll(require.context('@/assets/svg', true, /\.svg$/));
-// } catch (error) {
-//   console.warn(error);
-//   routeList = [];
-// }
 
 const svgModules = import.meta.glob('@/assets/svg/**/*.svg', {
   eager: true,
@@ -37,6 +37,9 @@ const routeList: { name: string; value: string }[] = Object.entries(
   return { name, value: module.default || module };
 });
 
+export const hasSvgIcon = (name: string) =>
+  routeList.some((item) => item.name === name);
+
 interface IProps extends IconComponentProps {
   name: string;
   width: string | number;
@@ -47,6 +50,15 @@ interface IProps extends IconComponentProps {
 const SvgIcon = memo(
   ({ name, width, height, imgClass, ...restProps }: IProps) => {
     const ListItem = routeList.find((item) => item.name === name);
+    if (!ListItem) {
+      // A missing file-type icon (e.g. a CAD .dwg/.dxf document) must not fall
+      // through to an <img> without src, which the browser paints as a broken
+      // image. Fall back to a generic document glyph, and render nothing for
+      // any other unknown icon.
+      return name.startsWith('file-icon/') ? (
+        <LucideFile size={Number(width) || 16} className={imgClass} />
+      ) : null;
+    }
     return (
       <Icon
         component={() => (
@@ -75,6 +87,8 @@ const themeIcons = [
   LLMFactory.MinerUNet,
   LLMFactory.JiekouAI,
   LLMFactory.Perplexity,
+  LLMFactory.Sarvam,
+  LLMFactory.Scaleway,
 ];
 
 const svgIcons = [
@@ -86,17 +100,20 @@ const svgIcons = [
   LLMFactory.MinerU,
   LLMFactory.MinerUNet,
   LLMFactory.PaddleOCR,
-  LLMFactory.PaddleOCRNet,
+  LLMFactory.PaddleOCRLocal,
+  LLMFactory.MiniCPMOCR,
   LLMFactory.N1n,
   // LLMFactory.DeerAPI,
   LLMFactory.Avian,
   LLMFactory.RAGcon,
   LLMFactory.SoMark,
   LLMFactory.NewAPI,
+  LLMFactory.DaoXE,
   LLMFactory.Astraflow,
   LLMFactory.AstraflowCN,
   LLMFactory.FuturMix,
   LLMFactory.Xiaomi,
+  LLMFactory.XiaomiOCR,
   LLMFactory.YouDao,
   LLMFactory.BAAI,
   LLMFactory.NomicAI,
@@ -110,6 +127,39 @@ const svgIcons = [
   LLMFactory.FunASR,
   LLMFactory.AIMLAPI,
   LLMFactory.GreenPT,
+  LLMFactory.Synthorai,
+  LLMFactory.ApiRoute,
+  LLMFactory.MWS,
+  LLMFactory.CheaperInference,
+  LLMFactory.Opper,
+  LLMFactory.TrustedRouter,
+  LLMFactory.EmpirioLabs,
+  LLMFactory.AIStupidLevel,
+  LLMFactory.Runcrate,
+  LLMFactory.Nace,
+  LLMFactory.WorldRouter,
+  LLMFactory.CloudGPU,
+  LLMFactory.Obscurify,
+  LLMFactory.HostingerRouter,
+  LLMFactory.Cheapaimodel,
+  LLMFactory.Wally,
+  LLMFactory.Onomeo,
+  LLMFactory.Shengsuanyun,
+  LLMFactory.Synap,
+  LLMFactory.Wiro,
+  LLMFactory.Crusoe,
+  LLMFactory.HopBase,
+  LLMFactory.GreenNode,
+  LLMFactory.Morse,
+  LLMFactory.Scaleway,
+  LLMFactory.TeamoRouter,
+  LLMFactory.Straitly,
+  LLMFactory.Sarvam,
+  LLMFactory.UncensoredLabs,
+  LLMFactory.Lunomi,
+  LLMFactory.RuAPI,
+  LLMFactory.Infer,
+  LLMFactory.AtmoRouter,
 ];
 
 export const LlmIcon = ({

@@ -1,3 +1,19 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { PlusOutlined } from '@ant-design/icons';
 import React, { useEffect, useRef, useState } from 'react';
 
@@ -10,13 +26,21 @@ interface EditTagsProps {
   value?: string[];
   onChange?: (tags: string[]) => void;
   disabled?: boolean;
+  placeholder?: string;
   addButtonTestId?: string;
   inputTestId?: string;
 }
 
 const EditTag = React.forwardRef<HTMLDivElement, EditTagsProps>(
   function EditTag(
-    { value = [], onChange, disabled, addButtonTestId, inputTestId },
+    {
+      value = [],
+      onChange,
+      disabled,
+      placeholder,
+      addButtonTestId,
+      inputTestId,
+    },
     ref,
   ) {
     const [inputVisible, setInputVisible] = useState(false);
@@ -44,10 +68,15 @@ const EditTag = React.forwardRef<HTMLDivElement, EditTagsProps>(
 
     const handleInputConfirm = () => {
       if (inputValue && value) {
+        const seenTags = new Set(value);
         const newTags = inputValue
           .split(';')
           .map((tag) => tag.trim())
-          .filter((tag) => tag && !value.includes(tag));
+          .filter((tag) => {
+            if (!tag || seenTags.has(tag)) return false;
+            seenTags.add(tag);
+            return true;
+          });
         onChange?.([...value, ...newTags]);
       }
       setInputVisible(false);
@@ -73,10 +102,8 @@ const EditTag = React.forwardRef<HTMLDivElement, EditTagsProps>(
                   <Button
                     variant="delete"
                     size="icon-xs"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      handleClose(tag);
-                    }}
+                    type="button"
+                    onClick={() => handleClose(tag)}
                   >
                     <Trash2 className="size-[1em]" />
                   </Button>
@@ -98,12 +125,16 @@ const EditTag = React.forwardRef<HTMLDivElement, EditTagsProps>(
             type="text"
             className="h-8 bg-bg-card mb-1"
             value={inputValue}
+            placeholder={placeholder}
             onChange={handleInputChange}
             onBlur={handleInputConfirm}
             disabled={disabled}
             data-testid={inputTestId}
             onKeyDown={(e) => {
-              if (e?.key === 'Enter') {
+              // Ignore the Enter that confirms an IME (e.g. Chinese/Japanese)
+              // composition, otherwise the half-composed text is committed as a
+              // tag and the input closes before the user finishes typing.
+              if (e?.key === 'Enter' && !e.nativeEvent.isComposing) {
                 handleInputConfirm();
               }
             }}
@@ -116,6 +147,7 @@ const EditTag = React.forwardRef<HTMLDivElement, EditTagsProps>(
             <Button
               variant="outline"
               size="icon"
+              type="button"
               onClick={showInput}
               disabled={disabled}
               data-testid={addButtonTestId}

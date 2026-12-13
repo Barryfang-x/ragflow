@@ -9,17 +9,40 @@ import { ChevronRight } from 'lucide-react';
 import React from 'react';
 
 const treeVariants = cva(
-  'group hover:before:opacity-100 before:absolute before:rounded-lg before:left-0 px-2 before:w-full before:opacity-0 before:bg-accent/70 before:h-[2rem] before:-z-10 text-text-secondary',
+  'group relative hover:before:opacity-100 before:absolute before:rounded-xl before:left-0 px-2 before:w-full before:opacity-0 before:bg-bg-card before:h-[2rem] before:-z-10 text-text-secondary',
 );
 
 const selectedTreeVariants = cva(
   'before:opacity-100 before:bg-bg-card text-accent-foreground',
 );
 
+// The hit band is painted on the same ::before overlay the hover/selected states
+// use, so a search hit reads as a full row rather than a sliver behind the name.
+// It uses the accent teal the app reserves for matches (SearchHighlight paints a
+// matched substring with bg-accent-primary/25, list rows mark the active one with
+// bg-accent-primary/10) at the level in between.
+const highlightedTreeVariants = cva(
+  'before:opacity-100 before:bg-accent-primary/15',
+);
+
 export interface TreeDataItem {
   id: string;
   name: string;
   entityType?: string;
+  /**
+   * Domain-agnostic trailing slot next to the node name. The tree renders
+   * whatever the caller passes (e.g. the structure graph's claim-count pill);
+   * the shared component knows nothing about the business meaning. Hidden
+   * callers simply omit it.
+   */
+  badge?: React.ReactNode;
+  /**
+   * Marks the row as a search/filter hit: the row gets the app's match tint and
+   * the label switches to the accent colour, so the hit stands out among its
+   * (already filtered) siblings. Deciding which row is a hit is the caller's
+   * job — the tree only knows the flag.
+   */
+  highlighted?: boolean;
   icon?: any;
   selectedIcon?: any;
   openIcon?: any;
@@ -27,6 +50,8 @@ export interface TreeDataItem {
   hasChildren?: boolean;
   actions?: React.ReactNode;
   onClick?: () => void;
+  /** Fires when the chevron expands a collapsed branch (split-click mode). */
+  onExpand?: () => void;
 }
 
 type TreeProps = React.HTMLAttributes<HTMLDivElement> & {
@@ -34,22 +59,43 @@ type TreeProps = React.HTMLAttributes<HTMLDivElement> & {
   initialSelectedItemId?: string;
   onSelectChange?: (item: TreeDataItem | undefined) => void;
   expandAll?: boolean;
+  /**
+   * Defaults to true: clicking anywhere on a branch row toggles expansion.
+   * When false, only the chevron toggles expansion (firing `onExpand`) and
+   * the rest of the row just selects the item like a leaf (firing `onClick`).
+   */
+  expandOnRowClick?: boolean;
   defaultNodeIcon?: any;
   defaultLeafIcon?: any;
 };
 
+// labelClass renders the row label, emphasising a hit on top of the row band.
+// Tinted text + tinted row is the pairing the app already uses for "this one is
+// the active/match" (file-status-badge, skills version list).
+const labelClass = (item: TreeDataItem, extra?: string) =>
+  cn(
+    'truncate text-sm',
+    extra,
+    item.highlighted && 'font-medium text-accent-primary',
+  );
+
 const TreeItemLabel = ({ item }: { item: TreeDataItem }) => {
   if (!item.entityType) {
-    return <span className="flex-grow truncate text-sm">{item.name}</span>;
+    return (
+      <span className="flex min-w-0 flex-grow items-center gap-2 text-left">
+        <span className={labelClass(item)}>{item.name}</span>
+        {item.badge}
+      </span>
+    );
   }
 
   const isTitle = item.entityType === 'title';
   return (
     <span className="flex min-w-0 flex-grow items-center gap-2">
       <span
-        className={cn(
-          'truncate text-sm',
-          isTitle && 'font-medium text-text-primary',
+        className={labelClass(
+          item,
+          isTitle ? 'font-medium text-text-primary' : undefined,
         )}
       >
         {item.name}
@@ -64,6 +110,7 @@ const TreeItemLabel = ({ item }: { item: TreeDataItem }) => {
       >
         {item.entityType}
       </span>
+      {item.badge}
     </span>
   );
 };
@@ -75,6 +122,7 @@ const TreeView = React.forwardRef<HTMLDivElement, TreeProps>(
       initialSelectedItemId,
       onSelectChange,
       expandAll,
+      expandOnRowClick = true,
       defaultLeafIcon,
       defaultNodeIcon,
       className,
@@ -134,6 +182,7 @@ const TreeView = React.forwardRef<HTMLDivElement, TreeProps>(
           selectedItemId={selectedItemId}
           handleSelectChange={handleSelectChange}
           expandedItemIds={expandedItemIds}
+          expandOnRowClick={expandOnRowClick}
           defaultLeafIcon={defaultLeafIcon}
           defaultNodeIcon={defaultNodeIcon}
           {...props}
@@ -160,6 +209,7 @@ const TreeItem = React.forwardRef<HTMLDivElement, TreeItemProps>(
       selectedItemId,
       handleSelectChange,
       expandedItemIds,
+      expandOnRowClick = true,
       defaultNodeIcon,
       defaultLeafIcon,
       ...props
@@ -181,6 +231,7 @@ const TreeItem = React.forwardRef<HTMLDivElement, TreeItemProps>(
                   selectedItemId={selectedItemId}
                   expandedItemIds={expandedItemIds}
                   handleSelectChange={handleSelectChange}
+                  expandOnRowClick={expandOnRowClick}
                   defaultNodeIcon={defaultNodeIcon}
                   defaultLeafIcon={defaultLeafIcon}
                 />
@@ -208,6 +259,7 @@ const TreeNode = ({
   selectedItemId,
   defaultNodeIcon,
   defaultLeafIcon,
+  expandOnRowClick = true,
 }: {
   item: TreeDataItem;
   handleSelectChange: (item: TreeDataItem | undefined) => void;
@@ -215,10 +267,82 @@ const TreeNode = ({
   selectedItemId?: string;
   defaultNodeIcon?: any;
   defaultLeafIcon?: any;
+  expandOnRowClick?: boolean;
 }) => {
   const [value, setValue] = React.useState(
     expandedItemIds.includes(item.id) ? [item.id] : [],
   );
+  const isOpen = value.includes(item.id);
+  const isSelected = selectedItemId === item.id;
+
+  const handleSelect = () => {
+    handleSelectChange(item);
+    item.onClick?.();
+  };
+
+  // Split-click mode: the chevron toggles expansion by itself, so its click
+  // must not bubble up to the row (which would also select the node).
+  const handleChevronClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!isOpen) {
+      item.onExpand?.();
+    }
+  };
+
+  const content = (
+    <AccordionContent className="ml-4 pl-1 border-l">
+      <TreeItem
+        data={item.children ?? []}
+        selectedItemId={selectedItemId}
+        handleSelectChange={handleSelectChange}
+        expandedItemIds={expandedItemIds}
+        expandOnRowClick={expandOnRowClick}
+        defaultLeafIcon={defaultLeafIcon}
+        defaultNodeIcon={defaultNodeIcon}
+      />
+    </AccordionContent>
+  );
+
+  if (!expandOnRowClick) {
+    return (
+      <AccordionPrimitive.Root
+        type="multiple"
+        value={value}
+        onValueChange={setValue}
+      >
+        <AccordionPrimitive.Item value={item.id}>
+          <AccordionPrimitive.Header>
+            <div
+              className={cn(
+                'flex flex-1 w-full items-center py-2 cursor-pointer',
+                treeVariants(),
+                isSelected && selectedTreeVariants(),
+                item.highlighted && highlightedTreeVariants(),
+              )}
+              onClick={handleSelect}
+            >
+              <AccordionPrimitive.Trigger
+                className="mr-1 shrink-0 data-[state=open]:[&>svg]:rotate-90"
+                onClick={handleChevronClick}
+              >
+                <ChevronRight className="h-4 w-4 transition-transform duration-200 text-accent-foreground/50" />
+              </AccordionPrimitive.Trigger>
+              <TreeIcon
+                item={item}
+                isSelected={isSelected}
+                isOpen={isOpen}
+                default={defaultNodeIcon}
+              />
+              <TreeItemLabel item={item} />
+              <TreeActions isSelected={isSelected}>{item.actions}</TreeActions>
+            </div>
+          </AccordionPrimitive.Header>
+          {content}
+        </AccordionPrimitive.Item>
+      </AccordionPrimitive.Root>
+    );
+  }
+
   return (
     <AccordionPrimitive.Root
       type="multiple"
@@ -229,34 +353,21 @@ const TreeNode = ({
         <AccordionTrigger
           className={cn(
             treeVariants(),
-            selectedItemId === item.id && selectedTreeVariants(),
+            isSelected && selectedTreeVariants(),
+            item.highlighted && highlightedTreeVariants(),
           )}
-          onClick={() => {
-            handleSelectChange(item);
-            item.onClick?.();
-          }}
+          onClick={handleSelect}
         >
           <TreeIcon
             item={item}
-            isSelected={selectedItemId === item.id}
-            isOpen={value.includes(item.id)}
+            isSelected={isSelected}
+            isOpen={isOpen}
             default={defaultNodeIcon}
           />
           <TreeItemLabel item={item} />
-          <TreeActions isSelected={selectedItemId === item.id}>
-            {item.actions}
-          </TreeActions>
+          <TreeActions isSelected={isSelected}>{item.actions}</TreeActions>
         </AccordionTrigger>
-        <AccordionContent className="ml-4 pl-1 border-l">
-          <TreeItem
-            data={item.children ?? []}
-            selectedItemId={selectedItemId}
-            handleSelectChange={handleSelectChange}
-            expandedItemIds={expandedItemIds}
-            defaultLeafIcon={defaultLeafIcon}
-            defaultNodeIcon={defaultNodeIcon}
-          />
-        </AccordionContent>
+        {content}
       </AccordionPrimitive.Item>
     </AccordionPrimitive.Root>
   );
@@ -290,6 +401,7 @@ const TreeLeaf = React.forwardRef<
           treeVariants(),
           className,
           selectedItemId === item.id && selectedTreeVariants(),
+          item.highlighted && highlightedTreeVariants(),
         )}
         onClick={() => {
           handleSelectChange(item);

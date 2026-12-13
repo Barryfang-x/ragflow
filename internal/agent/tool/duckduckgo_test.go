@@ -17,7 +17,6 @@
 package tool
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +91,7 @@ func TestDuckDuckGo_BuildNewsURLWithVQD(t *testing.T) {
 }
 
 func TestDuckDuckGo_ParseGeneralResults(t *testing.T) {
+	ctx := t.Context()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><html><body>
@@ -114,7 +114,7 @@ func TestDuckDuckGo_ParseGeneralResults(t *testing.T) {
 	t.Cleanup(func() { duckduckgoSearchEndpoint = prevSearch })
 
 	tool := NewDuckDuckGoTool()
-	out, err := tool.InvokableRun(context.Background(), `{"query":"ragflow","top_n":5}`)
+	out, err := tool.InvokableRun(ctx, `{"query":"ragflow","top_n":5}`)
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
@@ -140,7 +140,58 @@ func TestDuckDuckGo_ParseGeneralResults(t *testing.T) {
 	}
 }
 
+// TestDuckDuckGo_ResultLinksKeepTargetEscapes: DuckDuckGo percent-encodes the
+// target URL once into uddg, so a target that already has escapes ("%20",
+// "%3F") or a literal "+" must come back exactly as the site published it.
+func TestDuckDuckGo_ResultLinksKeepTargetEscapes(t *testing.T) {
+	ctx := t.Context()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><body>
+			<div class="results">
+				<div class="result">
+					<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs%2FAnnual%2520Report.pdf&amp;rut=abc">Report</a>
+				</div>
+				<div class="result">
+					<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fsearch%3Fq%3Dc%252B%252B%2Btutorial&amp;rut=abc">Search</a>
+				</div>
+				<div class="result">
+					<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fwiki%2FWhy%253F&amp;rut=abc">Why?</a>
+				</div>
+			</div>
+		</body></html>`))
+	}))
+	defer srv.Close()
+
+	prevSearch := duckduckgoSearchEndpoint
+	duckduckgoSearchEndpoint = srv.URL
+	t.Cleanup(func() { duckduckgoSearchEndpoint = prevSearch })
+
+	out, err := NewDuckDuckGoTool().InvokableRun(ctx, `{"query":"report","top_n":5}`)
+	if err != nil {
+		t.Fatalf("InvokableRun: %v", err)
+	}
+	var env duckduckgoEnvelope
+	if jerr := json.Unmarshal([]byte(out), &env); jerr != nil {
+		t.Fatalf("output is not valid JSON: %v (raw=%s)", jerr, out)
+	}
+	want := []string{
+		"https://example.com/docs/Annual%20Report.pdf",
+		"https://example.com/search?q=c%2B%2B+tutorial",
+		"https://example.com/wiki/Why%3F",
+	}
+	if len(env.Results) != len(want) {
+		t.Fatalf("Results len = %d, want %d", len(env.Results), len(want))
+	}
+	for i, w := range want {
+		if got := env.Results[i].URL; got != w {
+			t.Errorf("Results[%d].URL = %q, want %q", i, got, w)
+		}
+	}
+}
+
 func TestDuckDuckGo_ParseNewsResults(t *testing.T) {
+	ctx := t.Context()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bootstrap":
@@ -171,7 +222,7 @@ func TestDuckDuckGo_ParseNewsResults(t *testing.T) {
 	t.Cleanup(func() { duckduckgoNewsBootstrapEndpoint = prevBootstrap })
 
 	tool := NewDuckDuckGoTool()
-	out, err := tool.InvokableRun(context.Background(), `{"query":"ragflow","channel":"news","top_n":1}`)
+	out, err := tool.InvokableRun(ctx, `{"query":"ragflow","channel":"news","top_n":1}`)
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
@@ -195,6 +246,7 @@ func TestDuckDuckGo_ParseNewsResults(t *testing.T) {
 }
 
 func TestDuckDuckGo_DefaultChannelUsesGeneralSearch(t *testing.T) {
+	ctx := t.Context()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Path; got != "/" {
 			// keep old behavior impossible to hit if search endpoint override works incorrectly
@@ -214,15 +266,16 @@ func TestDuckDuckGo_DefaultChannelUsesGeneralSearch(t *testing.T) {
 	t.Cleanup(func() { duckduckgoSearchEndpoint = prevSearch })
 
 	tool := NewDuckDuckGoTool()
-	_, err := tool.InvokableRun(context.Background(), `{"query":"ragflow"}`)
+	_, err := tool.InvokableRun(ctx, `{"query":"ragflow"}`)
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
 }
 
 func TestDuckDuckGo_Info(t *testing.T) {
+	ctx := t.Context()
 	tool := NewDuckDuckGoTool()
-	info, err := tool.Info(context.Background())
+	info, err := tool.Info(ctx)
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
@@ -253,18 +306,20 @@ func TestDuckDuckGo_Info(t *testing.T) {
 }
 
 func TestDuckDuckGo_EmptyQuery(t *testing.T) {
+	ctx := t.Context()
 	tool := NewDuckDuckGoTool()
-	out, err := tool.InvokableRun(context.Background(), `{"query":""}`)
+	out, err := tool.InvokableRun(ctx, `{"query":""}`)
 	if err != nil {
 		t.Fatalf("InvokableRun(empty): %v", err)
 	}
 	var envelope duckduckgoEnvelope
-	if err := json.Unmarshal([]byte(out), &envelope); err != nil || len(envelope.Results) != 0 {
+	if err = json.Unmarshal([]byte(out), &envelope); err != nil || len(envelope.Results) != 0 {
 		t.Fatalf("empty result = %s / %v", out, err)
 	}
 }
 
 func TestDuckDuckGo_RealReactAgent_ExecutesTool(t *testing.T) {
+	ctx := t.Context()
 	var hitCount int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hitCount++
@@ -290,7 +345,7 @@ func TestDuckDuckGo_RealReactAgent_ExecutesTool(t *testing.T) {
 		"RAGFlow is an open-source RAG engine.",
 	)
 
-	agent, err := react.NewAgent(context.Background(), &react.AgentConfig{
+	agent, err := react.NewAgent(ctx, &react.AgentConfig{
 		ToolCallingModel: mdl,
 		ToolsConfig: compose.ToolsNodeConfig{
 			Tools: []einotool.BaseTool{realTool},
@@ -301,7 +356,7 @@ func TestDuckDuckGo_RealReactAgent_ExecutesTool(t *testing.T) {
 		t.Fatalf("react.NewAgent: %v", err)
 	}
 
-	out, err := agent.Generate(context.Background(), []*schema.Message{
+	out, err := agent.Generate(ctx, []*schema.Message{
 		schema.UserMessage("What is RAGFlow?"),
 	})
 	if err != nil {
@@ -339,6 +394,7 @@ func TestDuckDuckGo_RealReactAgent_ExecutesTool(t *testing.T) {
 }
 
 func TestDuckDuckGo_ComponentReferencesAndDefaults(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	built, err := BuildByName("duckduckgo", map[string]any{
@@ -359,13 +415,19 @@ func TestDuckDuckGo_ComponentReferencesAndDefaults(t *testing.T) {
 		}
 	}
 	spec := duck.ComponentSpec()
+	if spec.Inputs["top_n"] == "" {
+		t.Errorf("expected top_n in ComponentSpec.Inputs, got: %#v", spec.Inputs)
+	}
+	if spec.Inputs["query"] == "" {
+		t.Errorf("expected query in ComponentSpec.Inputs, got: %#v", spec.Inputs)
+	}
 	if channel, ok := spec.InputForm["channel"].(map[string]any); !ok || channel["value"] != "general" {
 		t.Fatalf("channel input form = %#v", spec.InputForm["channel"])
 	}
 	envelope := map[string]any{"results": []any{map[string]any{
 		"title": "Story", "url": "https://news.example/story", "body": "Breaking update",
 	}}}
-	chunks, docAggs := duck.BuildReferences(context.Background(), envelope)
+	chunks, docAggs := duck.BuildReferences(ctx, envelope)
 	if len(chunks) != 1 || len(docAggs) != 1 || chunks[0]["content"] != "Breaking update" {
 		t.Fatalf("references = %#v / %#v", chunks, docAggs)
 	}

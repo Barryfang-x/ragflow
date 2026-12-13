@@ -9,11 +9,7 @@ import (
 
 const wikiMapSystem = `You are a knowledge extraction engine. Extract structured knowledge from the provided document sections. Return ONLY valid JSON matching the schema exactly. Never include text outside the JSON object. Keep the source language of the document.`
 
-const wikiReduceSystem = `You are a knowledge synthesis engine. Normalize and deduplicate the structured extracts while preserving source_chunk_ids provenance. Claims, relations, and topics are pass-through facts; do not invent new ones. Return ONLY valid JSON matching the same schema.`
-
 const wikiPlanSystem = `You are a knowledge compilation planner. Given structured knowledge, produce a wiki page plan. Return ONLY valid JSON.`
-
-const wikiRefineSystem = `You are a technical writer. Write a complete wiki page from the plan, evidence checklist, and source text. Preserve factual density, keep the source language, and return only markdown.`
 
 const wikiMapUserTemplate = `## Document context
 Document id: {doc_id}
@@ -61,7 +57,13 @@ exact schema:
       "source_chunk_id": "string"
     }
   ],
-  "topics": ["string"]
+  "topics": [
+    {
+      "path": "root/subtopic/leaf",
+      "description": "string",
+      "source_chunk_id": "string"
+    }
+  ]
 }
 
 ## Customization
@@ -82,7 +84,12 @@ Rules:
 - Extract entities and concepts from human-readable text only.
 - Claims should be liberal: every factual sentence about an entity or concept is a claim.
 - Relations should be explicit links only.
-- Topics should capture coherent subtopics that could become wiki sections.
+- Each topic.path must be a normalized navigation-path string. Use "/" as the
+  hierarchy separator, keep each path to at most 3 segments, and do not use "/"
+  inside a segment.
+- Reuse the same complete path for repeated topics instead of emitting
+  alternate spellings or isolated leaf labels.
+- Every topic must cite a supporting chunk with source_chunk_id.
 - Return empty arrays [] for categories with no findings.
 - Return ONLY the JSON object, no markdown fences, no commentary.`
 
@@ -115,41 +122,43 @@ Return a JSON compilation plan with one or more page entries:
 {
   "pages": [
     {
-      "action": "CREATE",
-      "slug": "string",
       "title": "string",
       "page_type": "entity | concept | topic",
-      "topic": "string",
-      "entity_names": ["string"],
-      "related_kb_pages": ["string"],
-      "priority": 1,
-      "lead": "string",
-      "sections": [
-        { "heading": "string", "points": ["string"] }
-      ]
+      "topic": "root/subtopic/leaf",
+      "entity_names": ["string"]
     }
-  ],
-  "estimated_page_count": 1,
-  "compilation_notes": "string"
+  ]
 }
 
 Rules:
-- Prefer one page per high-signal entity or concept when the batch supports it.
+- Return at most {max_pages} page entries for this batch.
+- Entity/concept identity is one-to-one with pages: every extracted entity and
+  concept must be represented by exactly one canonical page and may appear in
+  only that page's entity_names. Never split one identity across multiple
+  pages, page types, thematic sections, aliases, language transliterations, or
+  alternate slug spellings. Put all supported sections for that identity on
+  its single canonical page.
+- A page may represent several closely related low-signal entities/concepts,
+  but list every represented identity in entity_names and do not repeat any of
+  them on another page. Merge minor or weakly-supported facts into such a page
+  instead of emitting tiny standalone pages.
+- Page identity and topic assignment are the only planning decisions. Slugs,
+  actions, priorities, related-page links, summaries, and sections are filled
+  by the compiler or the later writing stage.
+- {planning_mode_rules}
 - Use page_type=entity for entity pages, page_type=concept for concept pages, and page_type=topic for cross-cutting themes.
+- topic must be selected from the complete paths in the reduced input topics.
+  A topic may contain up to 3 hierarchical segments, and the selected path
+  must be reused exactly for every page assigned to it. Do not create a new
+  topic during PLAN. If no reduced topic fits, use exactly "General".
+- Do not use an entity or concept title as its topic. The page title identifies
+  the page; topic is selected from the MAP topic candidates. Never use the
+  page title itself, or a path created only by appending the page title, as its
+  topic.
+- A topic path segment must not contain "/"; "/" is reserved for hierarchy.
 - entity_names must name the entities and concepts that justify the page.
-- related_kb_pages should list other slugs from the same plan that the page should cross-link to.
 - Keep the page in the source language.
 - Return ONLY the JSON object.`
-
-const wikiPlanMergeUserTemplate = `## Knowledge base context
-Document id: {doc_id}
-
-## Partial plans
-{candidates}
-
-Merge the partial plans into one final compilation plan with the same JSON shape as above.
-Preserve distinct pages when they cover different entities or concepts; drop only near-duplicate slugs.
-Return ONLY the JSON object.`
 
 const wikiPlanReconcileSystem = `You are a wiki page reconciliation engine. Compare a planned wiki page with existing wiki pages and decide whether the planned page should UPDATE one of them or CREATE a new page. Return only valid JSON.`
 
@@ -163,6 +172,8 @@ Return JSON:
 {
   "action": "UPDATE | CREATE",
   "slug": "string",
+  "topic": "string",
+  "entity_names": ["string"],
   "reason": "string"
 }
 
@@ -170,6 +181,12 @@ Rules:
 - Choose UPDATE only when the planned page and candidate refer to the same underlying entity, concept, or topic.
 - Prefer CREATE when the overlap is weak, ambiguous, or just generally related.
 - If action is UPDATE, slug must be exactly one candidate slug.
+- If action is UPDATE, entity_names must contain the complete membership set
+  for the target page. Remove members that no longer belong and include newly
+  routed members. If membership is unchanged, repeat the candidate members.
+- topic must be the complete materialized topic path. If action is UPDATE, copy
+  the selected candidate's topic exactly. If action is CREATE, preserve the
+  planned page's topic path.
 - Return only JSON.`
 
 const wikiRefineWriterExample = `Each page must be a proper encyclopedic article, not a flat bullet list:
@@ -193,7 +210,7 @@ Write in the same language as the source text. Do not translate content.
 Return only markdown.`
 
 const wikiRefineWriterUserTemplate = `## Task
-{action} the following wiki page.
+Generate the complete page as a replacement. Page identity action: {action}.
 
 ## Page specification
 - Slug: {slug}
@@ -203,7 +220,10 @@ const wikiRefineWriterUserTemplate = `## Task
 ## Available pages (ONLY use these slugs for [[wikilinks]])
 {all_plan_slugs}
 
-{existing_section}
+## Related KB pages (cross-link only those that are also in the available pages list above)
+{related_kb_pages}
+
+{previous_draft_section}
 
 ## Source document text
 {source_context}
@@ -212,21 +232,9 @@ const wikiRefineWriterUserTemplate = `## Task
 {evidence_blocks}
 
 ## Instructions
-Write the complete wiki page in markdown based on the source text above.
+Write the complete wiki page in markdown based on the source text and evidence above. If a previous draft is provided, use it only to retain information from earlier source batches in this run. Replace the previously stored page content; do not append to it.
 Cross-link to other pages using [[slug]] or [[slug|display text]] and only use slugs from the available pages list.
 Return only the markdown content.`
-
-const wikiRefineMergeSystem = `You are a wiki page merger. You receive two versions of the same wiki page:
-- EXISTING: the current version in the knowledge base.
-- INCOMING: a new version generated from a different source document.
-
-Produce one unified page that preserves all factual content from both versions.
-- Keep all facts, numbers, procedures, and named entities from both versions.
-- Remove exact duplicates.
-- Preserve and normalize [[wikilinks]].
-- Keep the same language as the existing page.
-- Do not summarize or condense away factual detail.
-- Return only markdown.`
 
 func formatWikiChunkBatch(docID string, batch []common.Chunk) (string, []string) {
 	var b strings.Builder
@@ -237,7 +245,7 @@ func formatWikiChunkBatch(docID string, batch []common.Chunk) (string, []string)
 			id = fmt.Sprintf("chunk-%d", i+1)
 		}
 		ids = append(ids, id)
-		text := firstNonEmpty(c.Text, c.Content)
+		text := common.FirstNonEmpty(c.Text, c.Content)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -266,17 +274,17 @@ func buildWikiMapPrompt(docID string, batch []common.Chunk, parserConfig any, la
 			customRules = rules
 		}
 		if ent := wikiTemplateFields(cfg, "entity"); len(ent) > 0 {
-			if s := wikiRenderSchemaBody(ent, language, defaultEntitySchemaBody); s != "" {
+			if s := wikiTypeGuidance(ent, language); s != "" {
 				entityTypeRules = s
 			}
 		}
 		if rel := wikiTemplateFields(cfg, "relation"); len(rel) > 0 {
-			if s := wikiRenderSchemaBody(rel, language, defaultRelationSchemaBody); s != "" {
+			if s := wikiTypeGuidance(rel, language); s != "" {
 				relationTypeRules = s
 			}
 		}
 		if conceptFields := wikiTemplateFields(cfg, "concept"); len(conceptFields) > 0 {
-			if s := wikiPipeJoin(conceptFields, "term"); s != "" {
+			if s := wikiJoinFields(conceptFields, "term", "|"); s != "" {
 				conceptTerm = s
 			}
 			if s := wikiColonJoin(conceptFields, "term", "definition_excerpt"); s != "" {
@@ -284,10 +292,10 @@ func buildWikiMapPrompt(docID string, batch []common.Chunk, parserConfig any, la
 			}
 		}
 		if claimFields := wikiTemplateFields(cfg, "claim"); len(claimFields) > 0 {
-			if s := wikiNamedFieldDescription(claimFields, "statement"); s != "" {
+			if s := wikiJoinFields(claimFields, "statement", "\n"); s != "" {
 				claimStatement = s
 			}
-			if s := wikiNamedFieldDescription(claimFields, "subject"); s != "" {
+			if s := wikiJoinFields(claimFields, "subject", "\n"); s != "" {
 				claimSubject = s
 			}
 		}
@@ -319,17 +327,10 @@ func buildWikiRefineWriterSystem(example string) string {
 	})
 }
 
-const defaultEntitySchemaBody = `"name": "string — entity canonical name as it appears in text",
-      "type": "string — one of: person|org|product|regulation|location|system|equipment|other",
-      "aliases": ["string"],
-      "source_chunk_id": "string — exact value from the chunk_id list above"`
-
-const defaultRelationSchemaBody = `"from": "string — source entity/concept name",
-      "to": "string — target entity/concept name",
-      "type": "string — e.g. owns|part_of|caused_by|regulates|uses|located_in|other",
-      "source_chunk_id": "string — exact value from the chunk_id list above"`
-
 func wikiTemplateCustomRules(parserConfig map[string]any, language string) string {
+	if rules := common.Localize(common.Get(parserConfig, "global_rules"), language); strings.TrimSpace(rules) != "" {
+		return strings.TrimSpace(rules)
+	}
 	guideline := common.GetMap(parserConfig, "guideline")
 	if len(guideline) == 0 {
 		return ""
@@ -350,6 +351,18 @@ func wikiTemplateCustomRules(parserConfig map[string]any, language string) strin
 func wikiTemplateFields(parserConfig map[string]any, section string) []any {
 	cfg := common.GetMap(parserConfig, section)
 	if len(cfg) == 0 {
+		switch strings.ToLower(section) {
+		case "entity":
+			cfg = configSectionFrom(parserConfig, "entity", "EntitySpecification", "entity_specification", "entitySpecification")
+		case "relation":
+			cfg = configSectionFrom(parserConfig, "relation", "RelationSpecification", "relation_specification", "relationSpecification")
+		case "concept":
+			cfg = configSectionFrom(parserConfig, "concept", "ConceptSpecification", "concept_specification", "conceptSpecification")
+		case "claim":
+			cfg = configSectionFrom(parserConfig, "claim", "ClaimSpecification", "claim_specification", "claimSpecification")
+		}
+	}
+	if len(cfg) == 0 {
 		return nil
 	}
 	if fields, ok := cfg["fields"].([]any); ok {
@@ -365,55 +378,56 @@ func wikiTemplateFields(parserConfig map[string]any, section string) []any {
 	return nil
 }
 
-func wikiRenderSchemaBody(fields []any, language, defaultBody string) string {
-	if len(fields) == 0 {
-		return defaultBody
+func configSectionFrom(parserConfig map[string]any, keys ...string) map[string]any {
+	if parserConfig == nil {
+		return nil
 	}
-	lines := make([]string, 0, len(fields)+1)
-	seen := map[string]bool{}
+	for _, k := range keys {
+		if v := common.Get(parserConfig, k); v != nil {
+			if m := common.GetMap(parserConfig, k); m != nil {
+				return m
+			}
+		}
+	}
+	return nil
+}
+
+func normalizeWikiGuidanceLanguage(language string) string {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "chinese", "zh":
+		return "zh"
+	case "english", "en":
+		return "en"
+	default:
+		return language
+	}
+}
+
+func wikiTypeGuidance(fields []any, language string) string {
+	language = normalizeWikiGuidanceLanguage(language)
+	var lines []string
 	for _, raw := range fields {
 		field, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
-		name := strings.TrimSpace(firstString(field["name"]))
-		if name == "" || name == "source_chunk_id" || seen[name] {
+		typeName := strings.TrimSpace(firstString(field["type"]))
+		if typeName == "" {
 			continue
 		}
-		seen[name] = true
-		ftype := strings.TrimSpace(firstString(field["type"]))
-		if ftype == "" {
-			ftype = "str"
+		line := typeName
+		if description := strings.TrimSpace(common.Localize(field["description"], language)); description != "" {
+			line += ": " + description
 		}
-		desc := common.Localize(field["description"], language)
-		var placeholder string
-		switch ftype {
-		case "list":
-			placeholder = `["string"]`
-		case "int":
-			placeholder = "0"
-		case "float":
-			placeholder = "0.0"
-		case "bool":
-			placeholder = "false"
-		default:
-			if strings.TrimSpace(desc) != "" {
-				desc = strings.NewReplacer("\n", " ", "{", "(", "}", ")").Replace(desc)
-				placeholder = fmt.Sprintf(`"string — %s"`, strings.TrimSpace(desc))
-			} else {
-				placeholder = `"string"`
-			}
+		if rule := strings.TrimSpace(common.Localize(field["rule"], language)); rule != "" {
+			line += "\n" + rule
 		}
-		lines = append(lines, fmt.Sprintf(`      "%s": %s`, name, placeholder))
+		lines = append(lines, line)
 	}
-	if len(lines) == 0 {
-		return defaultBody
-	}
-	lines = append(lines, `      "source_chunk_id": "string — exact value from the chunk_id list above"`)
-	return strings.Join(lines, ",\n")
+	return strings.Join(lines, "\n")
 }
 
-func wikiPipeJoin(fields []any, key string) string {
+func wikiJoinFields(fields []any, key, separator string) string {
 	var vals []string
 	for _, raw := range fields {
 		field, ok := raw.(map[string]any)
@@ -424,7 +438,7 @@ func wikiPipeJoin(fields []any, key string) string {
 			vals = append(vals, s)
 		}
 	}
-	return strings.Join(vals, "|")
+	return strings.Join(vals, separator)
 }
 
 func wikiColonJoin(fields []any, leftKey, rightKey string) string {
@@ -441,19 +455,4 @@ func wikiColonJoin(fields []any, leftKey, rightKey string) string {
 		}
 	}
 	return strings.Join(vals, "\n")
-}
-
-func wikiNamedFieldDescription(fields []any, name string) string {
-	for _, raw := range fields {
-		field, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(firstString(field["name"])), name) {
-			if s := strings.TrimSpace(common.Localize(field["description"], "en")); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
 }

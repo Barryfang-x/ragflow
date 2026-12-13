@@ -8,6 +8,7 @@ module.exports = {
     './src/pages/**/*.tsx',
     './src/components/**/*.tsx',
     './src/layouts/**/*.tsx',
+    './src/ee-stub/**/*.{ts,tsx}',
   ],
   theme: {
     container: {
@@ -34,34 +35,15 @@ module.exports = {
         border: 'var(--border-default)',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
-        background: 'var(--background)',
-        foreground: 'var(--colors-text-neutral-strong)',
-        buttonBlueText: 'var(--button-blue-text)',
+        background: 'hsl(var(--background))',
+        foreground: 'rgb(var(--text-primary) / <alpha-value>)',
 
-        'colors-outline-sentiment-primary':
-          'var(--colors-outline-sentiment-primary)',
-        'colors-outline-neutral-strong': 'var(--colors-outline-neutral-strong)',
-        'colors-outline-neutral-standard':
-          'var(--colors-outline-neutral-standard)',
-
-        'colors-text-core-standard': 'var(--colors-text-core-standard)',
-        'colors-text-neutral-strong': 'var(--colors-text-neutral-strong)',
-        'colors-text-neutral-standard': 'var(--colors-text-neutral-standard)',
-        'colors-text-neutral-weak': 'var(--colors-text-neutral-weak)',
-        'colors-text-functional-danger': 'var(--colors-text-functional-danger)',
-        'colors-text-inverse-strong': 'var(--colors-text-inverse-strong)',
-        'colors-text-persist-light': 'var(--colors-text-persist-light)',
-        'colors-text-inverse-weak': 'var(--colors-text-inverse-weak)',
-
-        'background-badge': 'var(--background-badge)',
         'text-badge': 'var(--text-badge)',
         'text-title': 'var(--text-title)',
         'text-sub-title': 'var(--text-sub-title)',
-        'text-sub-title-invert': 'var(--text-sub-title-invert)',
         'text-title-invert': 'var(--text-title-invert)',
         'background-header-bar': 'var(--background-header-bar)',
         'background-card': 'var(--background-card)',
-        'background-note': 'var(--background-note)',
         'background-highlight': 'var(--background-highlight)',
 
         'input-border': 'var(--input-border)',
@@ -91,7 +73,6 @@ module.exports = {
           DEFAULT: 'rgb(var(--text-secondary-inverse) / <alpha-value>)',
         },
         'text-disabled': 'var(--text-disabled)',
-        'text-input-tip': 'var(--text-input-tip)',
         'border-default': 'var(--border-default)',
         'border-accent': 'var(--border-accent)',
         'border-button': 'var(--border-button)',
@@ -115,17 +96,11 @@ module.exports = {
         'team-group': 'var(--team-group)',
         'team-member': 'var(--team-member)',
         'team-department': 'var(--team-department)',
-        'bg-group': 'var(--bg-group)',
         'bg-member': 'var(--bg-member)',
-        'bg-department': 'var(--bg-department)',
 
         primary: {
           DEFAULT: 'hsl(var(--primary))',
           foreground: 'hsl(var(--primary-foreground))',
-        },
-        secondary: {
-          DEFAULT: 'var(--background-inverse-strong)',
-          foreground: 'var(--background-inverse-strong-foreground)',
         },
         destructive: {
           DEFAULT: 'hsl(var(--destructive))',
@@ -143,39 +118,9 @@ module.exports = {
           DEFAULT: 'hsl(var(--popover))',
           foreground: 'hsl(var(--popover-foreground))',
         },
-        card: {
-          DEFAULT: 'var(--background-inverse-standard)',
-          foreground: 'var(--background-inverse-standard-foreground)',
-        },
-        backgroundCoreWeak: {
-          DEFAULT: 'var(--background-core-weak)',
-          foreground: 'var(--background-core-weak-foreground)',
-        },
-        'colors-background-inverse-standard': {
-          DEFAULT: 'var(--colors-background-inverse-standard)',
-          foreground: 'var(--colors-background-inverse-standard-foreground)',
-        },
-        'colors-background-inverse-strong': {
-          DEFAULT: 'var(--colors-background-inverse-strong)',
-          foreground: 'var(--background-inverse-standard-foreground)',
-        },
-        'colors-background-neutral-standard': {
-          DEFAULT: 'var(--colors-background-neutral-standard)',
-          foreground: 'var(--background-inverse-standard-foreground)',
-        },
-        'colors-background-neutral-strong': {
-          DEFAULT: 'var(--colors-background-neutral-strong)',
-          foreground: 'var(--background-inverse-standard-foreground)',
-        },
-        'colors-background-neutral-weak': {
-          DEFAULT: 'var(--colors-background-neutral-weak)',
-          foreground: 'var(--background-inverse-standard-foreground)',
-        },
         sidebar: {
           DEFAULT: 'hsl(var(--sidebar-background))',
           foreground: 'hsl(var(--sidebar-foreground))',
-          primary: 'hsl(var(--sidebar-primary))',
-          'primary-foreground': 'hsl(var(--sidebar-primary-foreground))',
           accent: 'hsl(var(--sidebar-accent))',
           'accent-foreground': 'hsl(var(--sidebar-accent-foreground))',
           border: 'hsl(var(--sidebar-border))',
@@ -185,9 +130,11 @@ module.exports = {
       backgroundImage: {
         'metallic-gradient':
           'linear-gradient(104deg, rgb(var(--text-primary)) 30%, var(--metallic) 50%, rgb(var(--text-primary)) 70%)',
+        'accent-gradient': `linear-gradient(1.08deg, rgb(var(--accent-primary)) 0%, #42ffa4 100%)`,
       },
       borderRadius: {
         px: '1px',
+        dialog: '1.25rem' /* 20px */,
 
         '4xl': '1rem' /* 16px */,
         '3xl': '0.75rem' /* 12px */,

@@ -1,3 +1,19 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { PromptIcon } from '@/assets/icon/next-icon';
 import CopyToClipboard from '@/components/copy-to-clipboard';
 import {
@@ -8,19 +24,26 @@ import {
 import { useSetModalState } from '@/hooks/common-hooks';
 import { IRemoveMessageById } from '@/hooks/logic-hooks';
 import { cn } from '@/lib/utils';
+import { removeThinkSection } from '@/utils/chat';
 import {
   LucidePauseCircle,
   LucideRefreshCw,
   LucideThumbsDown,
   LucideThumbsUp,
-  LucideTrash2,
+  LucideMoreHorizontal,
   LucideVolume2,
 } from 'lucide-react';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import FeedbackDialog from '../feedback-dialog';
 import { PromptDialog } from '../prompt-dialog';
 import { Button } from '../ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu';
 import { useRemoveMessage, useSendFeedback, useSpeech } from './hooks';
 
 interface IProps {
@@ -50,6 +73,8 @@ export const AssistantGroupButton = ({
   const { t } = useTranslation();
   const { handleRead, ref, isPlaying } = useSpeech(content, audioBinary);
 
+  const copyText = useMemo(() => removeThinkSection(content), [content]);
+
   const handleLike = useCallback(() => {
     onFeedbackOk({ thumbup: true });
   }, [onFeedbackOk]);
@@ -61,7 +86,7 @@ export const AssistantGroupButton = ({
         role="toolbar"
       >
         <CopyToClipboard
-          text={content}
+          text={copyText}
           className="border-0"
           size="icon-xs"
           avoidButtonWrapper
@@ -144,12 +169,14 @@ interface UserGroupButtonProps extends Partial<IRemoveMessageById> {
   content: string;
   regenerateMessage?: () => void;
   sendLoading: boolean;
+  deleteDisabled?: boolean;
 }
 
 export const UserGroupButton = ({
   content,
   messageId,
   sendLoading,
+  deleteDisabled = false,
   removeMessageById,
   regenerateMessage,
 }: UserGroupButtonProps) => {
@@ -185,20 +212,28 @@ export const UserGroupButton = ({
         </Tooltip>
       )}
       {removeMessageById && (
-        <Tooltip>
-          <TooltipTrigger asChild>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button
               variant="transparent"
               size="icon-xs"
               className="border-0"
-              onClick={onRemoveMessage}
-              disabled={loading}
+              disabled={loading || deleteDisabled}
+              aria-label={t('common.action')}
             >
-              <LucideTrash2 />
+              <LucideMoreHorizontal />
             </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('common.delete')}</TooltipContent>
-        </Tooltip>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              className="text-state-error"
+              onSelect={onRemoveMessage}
+              disabled={loading || deleteDisabled}
+            >
+              {t('common.delete')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   );

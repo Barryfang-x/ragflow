@@ -1,3 +1,19 @@
+/*
+ *  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   forwardRef,
@@ -21,6 +37,10 @@ import { ZodSchema, z } from 'zod';
 import EditTag from '@/components/edit-tag';
 import { SelectWithSearch } from '@/components/originui/select-with-search';
 import { RAGFlowFormItem } from '@/components/ragflow-form';
+import {
+  SingleChoiceRadioGroup,
+  type RadioGroupOption,
+} from '@/components/single-choice-radio-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Form } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -29,8 +49,8 @@ import { cn } from '@/lib/utils';
 import { t } from 'i18next';
 import { Loader } from 'lucide-react';
 import { MultiSelect, MultiSelectOptionType } from './ui/multi-select';
-import { Segmented } from './ui/segmented';
 import { Switch } from './ui/switch';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 
 const getNestedValue = (obj: any, path: string) => {
   return path.split('.').reduce((current, key) => {
@@ -52,6 +72,7 @@ export enum FormFieldType {
   Textarea = 'textarea',
   Select = 'select',
   MultiSelect = 'multi-select',
+  RadioGroup = 'radio-group',
   Checkbox = 'checkbox',
   Switch = 'switch',
   Tag = 'tag',
@@ -68,7 +89,7 @@ export interface FormFieldConfig {
   hidden?: boolean;
   required?: boolean;
   placeholder?: string;
-  options?: { label: string; value: string }[];
+  options?: RadioGroupOption[];
   allowCustomValue?: boolean;
   defaultValue?: any;
   validation?: {
@@ -91,6 +112,7 @@ export interface FormFieldConfig {
   schema?: ZodSchema;
   shouldRender?: (formValues: any) => boolean;
   labelClassName?: string;
+  valueClassName?: string;
   className?: string;
   disabled?: boolean;
   /**
@@ -141,6 +163,7 @@ export interface DynamicFormRef {
   submit: () => void;
   isDirty: () => boolean;
   getValues: (name?: string) => any;
+  getFilteredValues: () => any;
   reset: (values?: any) => void;
   trigger: UseFormTrigger<any>;
   watch: (field: string, callback: (value: any) => void) => () => void;
@@ -155,7 +178,9 @@ export interface DynamicFormRef {
 // Generate Zod validation schema based on field configurations
 export const generateSchema = (fields: FormFieldConfig[]): ZodSchema<any> => {
   const schema: Record<string, ZodSchema> = {};
-  const nestedSchemas: Record<string, Record<string, ZodSchema>> = {};
+  // Nested field names can be arbitrarily deep, so intermediate nodes are plain
+  // objects and only the leaves hold a Zod schema.
+  const nestedSchemas: Record<string, any> = {};
 
   fields.forEach((field) => {
     let fieldSchema: ZodSchema;
@@ -177,7 +202,26 @@ export const generateSchema = (fields: FormFieldConfig[]): ZodSchema<any> => {
           }
           break;
         case FormFieldType.Segmented:
-          fieldSchema = z.string();
+          fieldSchema = field.options?.every(
+            (option) => typeof option.value === 'string',
+          )
+            ? z.string()
+            : z.union([z.string(), z.boolean(), z.number()]);
+          break;
+        case FormFieldType.RadioGroup:
+          if (
+            field.options?.length &&
+            field.options.every((option) => typeof option.value === 'boolean')
+          ) {
+            fieldSchema = z.boolean();
+          } else if (
+            field.options?.length &&
+            field.options.every((option) => typeof option.value === 'number')
+          ) {
+            fieldSchema = z.number();
+          } else {
+            fieldSchema = z.string();
+          }
           break;
         case FormFieldType.Number:
           fieldSchema = z.coerce.number();
@@ -214,7 +258,15 @@ export const generateSchema = (fields: FormFieldConfig[]): ZodSchema<any> => {
       const requiredMessage =
         field.validation?.message || `${field.label} is required`;
 
-      if (field.type === FormFieldType.Checkbox) {
+      if (field.type === FormFieldType.RadioGroup) {
+        if (
+          field.options?.every((option) => typeof option.value === 'string')
+        ) {
+          fieldSchema = (fieldSchema as z.ZodString).min(1, {
+            message: requiredMessage,
+          });
+        }
+      } else if (field.type === FormFieldType.Checkbox) {
         fieldSchema = (fieldSchema as z.ZodBoolean).refine(
           (val) => val === true,
           {
@@ -242,6 +294,7 @@ export const generateSchema = (fields: FormFieldConfig[]): ZodSchema<any> => {
       field.type !== FormFieldType.Checkbox &&
       field.type !== FormFieldType.Switch &&
       field.type !== FormFieldType.Custom &&
+      field.type !== FormFieldType.RadioGroup &&
       field.type !== FormFieldType.Tag &&
       field.required
     ) {
@@ -343,6 +396,12 @@ const generateDefaultValues = <T extends FieldValues>(
         field.type === FormFieldType.Switch
       ) {
         current[lastKey] = false;
+      } else if (field.type === FormFieldType.RadioGroup) {
+        current[lastKey] = field.options?.every(
+          (option) => typeof option.value === 'string',
+        )
+          ? ''
+          : undefined;
       } else if (field.type === FormFieldType.Tag) {
         current[lastKey] = [];
       } else {
@@ -356,6 +415,12 @@ const generateDefaultValues = <T extends FieldValues>(
         field.type === FormFieldType.Switch
       ) {
         defaultValues[field.name] = false;
+      } else if (field.type === FormFieldType.RadioGroup) {
+        defaultValues[field.name] = field.options?.every(
+          (option) => typeof option.value === 'string',
+        )
+          ? ''
+          : undefined;
       } else if (
         field.type === FormFieldType.Tag ||
         field.type === FormFieldType.MultiSelect
@@ -379,7 +444,11 @@ export const RenderField = ({
 }) => {
   if (field.render) {
     if (field.type === FormFieldType.Custom && field.hideLabel) {
-      return <div className="w-full">{field.render({})}</div>;
+      return (
+        <div className="w-full">
+          {field.render({} as ControllerRenderProps)}
+        </div>
+      );
     }
     return (
       <RAGFlowFormItem
@@ -411,21 +480,64 @@ export const RenderField = ({
           labelClassName={labelClassName || field.labelClassName}
         >
           {(fieldProps) => {
-            const finalFieldProps = field.onChange
-              ? {
-                  ...fieldProps,
-                  onChange: (value: any) => {
-                    fieldProps.onChange(value);
-                    field.onChange?.(value);
-                  },
-                }
-              : fieldProps;
+            const options = field.options ?? [];
+            const handleValueChange = (value: string) => {
+              const option = options.find(
+                (item) => String(item.value) === value,
+              );
+              const nextValue = option ? option.value : value;
+              fieldProps.onChange(nextValue);
+              field.onChange?.(nextValue);
+            };
             return (
-              <Segmented
-                {...finalFieldProps}
+              <div
+                className={cn(
+                  'w-full',
+                  field.disabled && 'pointer-events-none opacity-50',
+                )}
+              >
+                <Tabs
+                  ref={fieldProps.ref}
+                  value={
+                    fieldProps.value === undefined || fieldProps.value === null
+                      ? undefined
+                      : String(fieldProps.value)
+                  }
+                  onValueChange={handleValueChange}
+                >
+                  <TabsList className="w-full">
+                    {options.map((option) => (
+                      <TabsTrigger
+                        key={String(option.value)}
+                        value={String(option.value)}
+                      >
+                        {option.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              </div>
+            );
+          }}
+        </RAGFlowFormItem>
+      );
+
+    case FormFieldType.RadioGroup:
+      return (
+        <RAGFlowFormItem
+          {...field}
+          labelClassName={labelClassName || field.labelClassName}
+        >
+          {(fieldProps) => {
+            const handleValueChange = (value: RadioGroupOption['value']) => {
+              fieldProps.onChange(value);
+              field.onChange?.(value);
+            };
+            return (
+              <SingleChoiceRadioGroup
                 options={field.options || []}
-                className="w-full"
-                itemClassName="flex-1 justify-center"
+                value={fieldProps.value}
+                onValueChange={handleValueChange}
                 disabled={field.disabled}
               />
             );
@@ -484,7 +596,11 @@ export const RenderField = ({
               <SelectWithSearch
                 triggerClassName="!shrink"
                 {...finalFieldProps}
-                options={field.options}
+                options={
+                  field.options as
+                    | { label: string; value: string }[]
+                    | undefined
+                }
                 allowCustomValue={field.allowCustomValue}
                 disabled={field.disabled}
               />
@@ -500,7 +616,6 @@ export const RenderField = ({
           labelClassName={labelClassName || field.labelClassName}
         >
           {(fieldProps) => {
-            console.log('multi select value', fieldProps);
             const finalFieldProps = {
               ...fieldProps,
               onValueChange: (value: string[]) => {
@@ -515,10 +630,6 @@ export const RenderField = ({
                 variant="inverted"
                 maxCount={100}
                 {...finalFieldProps}
-                // onValueChange={(data) => {
-                //   console.log(data);
-                //   field.onChange?.(data);
-                // }}
                 options={field.options as MultiSelectOptionType[]}
                 disabled={field.disabled}
               />
@@ -610,6 +721,7 @@ export const RenderField = ({
               <div className="w-full">
                 <EditTag
                   {...finalFieldProps}
+                  placeholder={field.placeholder}
                   disabled={field.disabled}
                 ></EditTag>
               </div>
@@ -637,6 +749,7 @@ export const RenderField = ({
             return (
               <div className="w-full">
                 <Input
+                  {...field.fieldConfig}
                   {...finalFieldProps}
                   type={field.type}
                   placeholder={field.placeholder}
@@ -696,7 +809,7 @@ const DynamicForm = {
             options,
           );
 
-          let combinedErrors = { ...zodResult.errors };
+          let combinedErrors: Record<string, any> = { ...zodResult.errors };
 
           const fieldErrors: Record<string, { type: string; message: string }> =
             {};
@@ -738,14 +851,13 @@ const DynamicForm = {
           combinedErrors = {
             ...combinedErrors,
             ...fieldErrors,
-          } as any;
+          };
 
           for (const key in combinedErrors) {
             if (Array.isArray(combinedErrors[key])) {
               combinedErrors[key] = combinedErrors[key][0];
             }
           }
-          console.log('combinedErrors', combinedErrors);
           return {
             values: Object.keys(combinedErrors).length ? {} : data,
             errors: combinedErrors,
@@ -769,7 +881,7 @@ const DynamicForm = {
         });
 
         const subscriptions = Object.keys(dependencyMap).map((depField) => {
-          return form.watch((values: any, { name }) => {
+          return form.watch((_values: any, { name }) => {
             if (name === depField && dependencyMap[depField]) {
               dependencyMap[depField].forEach((dependentField) => {
                 form.trigger(dependentField as any);
@@ -845,6 +957,7 @@ const DynamicForm = {
           },
           isDirty: () => form.formState.isDirty,
           getValues: form.getValues,
+          getFilteredValues: () => filterActiveValues(form.getValues()),
           reset: (values?: T) => {
             if (values) {
               form.reset(values);
@@ -926,14 +1039,23 @@ const DynamicForm = {
             }}
           >
             <>
-              {fields.map((field) => {
+              {fields.map((field, index) => {
                 const shouldShow = field.shouldRender
                   ? field.shouldRender(formValues)
                   : true;
+                // `shouldRender === false` unmounts the field entirely (no DOM),
+                // instead of leaving it hidden. `field.hidden` keeps the previous
+                // hidden-class behavior since it's a separate static concern.
+                if (!shouldShow) return null;
                 return (
+                  // Key by position too: some field configs intentionally repeat
+                  // the same `name` (a conditional visible field plus a hidden
+                  // fallback that keeps the value in form state). `name` alone is
+                  // not unique, so keying by it makes React reconcile duplicate
+                  // keys and duplicate DOM nodes on every re-render.
                   <div
-                    key={field.name}
-                    className={cn({ hidden: field.hidden || !shouldShow })}
+                    key={`${field.name}-${index}`}
+                    className={cn({ hidden: field.hidden })}
                   >
                     <RenderField
                       field={field}
@@ -969,30 +1091,17 @@ const DynamicForm = {
           (async () => {
             try {
               const beValid = await form.trigger();
-              console.log('form valid', beValid, form);
-              // if (beValid) {
-              //   form.handleSubmit(async (values) => {
-              //     console.log('form values', values);
-              //     submitFunc?.(values);
-              //   })();
-              // }
 
               if (beValid && submitFunc) {
                 form.handleSubmit(async (values) => {
                   const filteredValues = (form as any).filterActiveValues
                     ? (form as any).filterActiveValues(values)
                     : values;
-                  console.log(
-                    'filtered form values in saving button',
-                    filteredValues,
-                  );
                   submitFunc(filteredValues);
                 })();
               }
             } catch (e) {
               console.error(e);
-            } finally {
-              console.log('form submit3');
             }
           })();
         }}
@@ -1026,7 +1135,5 @@ const DynamicForm = {
     );
   },
 };
-
-DynamicForm.Root.displayName = 'DynamicFormRoot';
 
 export { DynamicForm };
